@@ -77,7 +77,11 @@ function doGet(e) {
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
   }
 
-  var template = HtmlService.createTemplateFromFile(files[page] || 'index');
+  return renderAuthenticatedPage_(files[page] || 'index', page, session, token, frameChannel, frameParentOrigin, mode, rtoken);
+}
+
+function renderAuthenticatedPage_(file, page, session, token, frameChannel, frameParentOrigin, mode, rtoken) {
+  var template = HtmlService.createTemplateFromFile(file);
   template.webAppUrl = getWebAppUrl_();
   template.authToken = token;
   template.frameChannel = frameChannel;
@@ -95,6 +99,11 @@ function doGet(e) {
     .evaluate()
     .setTitle('SYY Shop Control')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+function getHomeScreen_() {
+  var auth = validatedGatewaySession_;
+  return renderAuthenticatedPage_('index', 'home', auth.session, auth.token, '', '', '', '').getContent();
 }
 
 // ==========================================
@@ -3603,6 +3612,7 @@ var API_REGISTRY = {
   toggleUserStatus         : "admin",
 
   // ── จัดการบัญชีตัวเอง: viewer ขึ้นไป ──
+  getHomeScreen            : "viewer",
   authGetMyProfile         : "viewer",
   authChangePassword       : "viewer",
   authLogout               : "viewer",
@@ -3687,6 +3697,7 @@ var API_FUNCTIONS = {
   updateUserAccount         : updateUserAccount_,
   resetUserPassword         : resetUserPassword_,
   toggleUserStatus          : toggleUserStatus_,
+  getHomeScreen             : getHomeScreen_,
   authGetMyProfile          : authGetMyProfile_,
   authChangePassword        : authChangePassword_,
   authLogout                : authLogout_,

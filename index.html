@@ -2015,7 +2015,7 @@
 </script>
 <script>
 function syyRecordNavigation(id,replace){var state={syyPage:id};if(google.script.history){google.script.history[replace?'replace':'push'](state,undefined,'view='+id);}else history[replace?'replaceState':'pushState'](state,'','#view='+id);}
-function syyInitNavigation(){var initial=syyLocalGet('view','navigation')||'home';if(!LABEL_OF[initial]&&initial!=='home')initial='home';syyRecordNavigation(initial,true);switchPage(initial,true);if(google.script.history)google.script.history.setChangeHandler(function(event){switchPage(event.state&&event.state.syyPage||'home',true);});else window.addEventListener('popstate',function(event){switchPage(event.state&&event.state.syyPage||'home',true);});}
+function syyInitNavigation(){var initial=document.body.dataset.loginEntry==='true'?'home':syyLocalGet('view','navigation')||'home';if(!LABEL_OF[initial]&&initial!=='home')initial='home';syyRecordNavigation(initial,true);switchPage(initial,true);if(google.script.history)google.script.history.setChangeHandler(function(event){switchPage(event.state&&event.state.syyPage||'home',true);});else window.addEventListener('popstate',function(event){switchPage(event.state&&event.state.syyPage||'home',true);});}
 </script>
 </body>
 </html>

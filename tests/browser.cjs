@@ -1076,12 +1076,30 @@ async function main(){
     assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='saveTaxInvoice').length),0);assert.equal(await p.evaluate(()=>basket.length),0);await p.close();
   });
   await check('Long Thai multi-page print keeps saved totals and complete item numbering without overflowing A4',async()=>{
-    const p=await pageFor('Master_Tax_Invoice.html');await p.evaluate(()=>{window.longInvoice=Object.assign({},fixtureInvoice,{items:Array.from({length:40},(_,i)=>({name:'สินค้า '+i+' '+('ชื่ออะไหล่ภาษาไทยยาวมาก '.repeat(20)),qty:0.5,unit:'ชิ้น',unitPrice:100})),subtotal:2000,vatAmount:140,grandTotal:2140});openViewModal('TX1',longInvoice);longInvoice.grandTotal=999999;});
+    const p=await pageFor('Master_Tax_Invoice.html');
+    const footerFits=page=>page.evaluate(el=>{
+      const rect=el.getBoundingClientRect(),footer=el.querySelector('.invoice-page-end').getBoundingClientRect();
+      const table=el.querySelector('.print-items-table').getBoundingClientRect();
+      return footer.top>=table.bottom-1&&Math.abs(rect.bottom-footer.bottom-parseFloat(getComputedStyle(el).paddingBottom))<2;
+    });
+    await p.evaluate(()=>openViewModal('TX1'));
+    const single=p.locator('#printArea .a4-page');
+    assert.equal(await single.count(),1);
+    assert.deepEqual((await single.locator('.print-totals-table .line').allTextContents()).map(s=>s.trim()),['ราคา100.00','ภาษีมูลค่าเพิ่ม7.00','ยอดสุทธิ107.00']);
+    assert(await footerFits(single));
+    await p.evaluate(()=>{closeViewModal();window.longInvoice=Object.assign({},fixtureInvoice,{items:Array.from({length:40},(_,i)=>({name:'สินค้า '+i+' '+('ชื่ออะไหล่ภาษาไทยยาวมาก '.repeat(20)),qty:0.5,unit:'ชิ้น',unitPrice:100})),subtotal:2000,vatAmount:140,grandTotal:2140});openViewModal('TX1',longInvoice);longInvoice.grandTotal=999999;});
     const pages=p.locator('#printArea .a4-page');assert((await pages.count())>3);
     assert.equal(await p.evaluate(()=>currentPrintInvoice.grandTotal),2140);
     const numbers=await p.locator('#printArea tbody .col-no').allTextContents();assert.deepEqual(numbers.map(Number),Array.from({length:40},(_,i)=>i+1));
     assert.match(await p.locator('#printArea').innerText(),/2,140/);for(const page of await pages.all())assert((await page.evaluate(el=>el.scrollHeight))<=1130);
-    await p.emulateMedia({media:'print'});await p.pdf({path:path.join(output,'invoice-thai-long.pdf'),format:'A4',printBackground:true});assert.deepEqual(p.errors,[]);await p.close();
+    assert.equal(await pages.locator('.print-sign-row').count(),1);
+    assert.equal(await pages.last().locator('.print-sign-row').count(),1);
+    assert(await footerFits(pages.last()));
+    await p.emulateMedia({media:'print'});
+    assert(await footerFits(pages.last()));
+    const pdf=await p.pdf({format:'A4',printBackground:true,preferCSSPageSize:true});
+    assert.equal((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length,await pages.count());
+    assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Browser Back restores the active document frame and keeps its draft',async()=>{
     const p=await pageFor('index.html');await p.evaluate(()=>switchPage('quotation'));const frame=p.frameLocator('#iframe-quotation');await frame.locator('#inpNote').fill('Back keeps draft');
@@ -1092,31 +1110,36 @@ async function main(){
     const p=await pageFor('login.html');await p.evaluate(()=>{window.redirectedToken='';redirectToHome=token=>window.redirectedToken=token;showLoginSuccessThenRedirect('fixture-login');});
     assert.equal(await p.evaluate(()=>redirectedToken),'fixture-login');assert.equal(await p.evaluate(()=>alerts.length),0);await p.close();
   });
-  await check('Asynchronous login, OTP and forced-password success never nest the app when GAS requires user activation',async()=>{
+  await check('Asynchronous login, OTP and forced-password open index automatically under Apps Script sandbox',async()=>{
     for(const flow of ['login','otp','password']){
       const p=await context.newPage();p.errors=[];p.on('pageerror',e=>p.errors.push(e.message));
       const outerUrl='http://127.0.0.1:'+port+'/?fixture=login-sandbox';await p.goto(outerUrl);
       const frame=p.frames().find(f=>f.url().includes('file=login.html'));await frame.waitForFunction(()=>typeof doLogin==='function');
-      await frame.evaluate(flow=>{
-        window.loginResponse=flow==='otp'?{needOtp:true}:flow==='password'?{needPasswordChange:true,tempToken:'fixture-temp'}:{success:true,token:'fixture-session /?&%'};
-        const original=respond;respond=(fn,args)=>fn==='authLogin'||fn==='authChangePasswordForced'?loginResponse:original(fn,args);
+      const token='fixture-session';
+      await frame.evaluate(({flow,html,token})=>{
+        window.loginResponse=flow==='otp'?{needOtp:true}:flow==='password'?{needPasswordChange:true,tempToken:'fixture-temp'}:{success:true,token};
+        const original=respond;respond=(fn,args)=>fn==='getHomeScreen'?html:fn==='authLogin'||fn==='authChangePasswordForced'?loginResponse:original(fn,args);
+        google.script.history={replace(state,params){if(params)window.appHistory={state,params};},setChangeHandler(){}};
         document.getElementById('inpUsername').value='fixture';document.getElementById('inpPassword').value='fixture-password';
         // The iframe disallows top navigation regardless of RPC completion timing.
         doLogin({preventDefault(){}});
-      },flow);
+      },{flow,token,html:render('index.html','staff','',{authToken:token})});
       if(flow!=='login'){
         await frame.locator(flow==='otp'?'#viewOtp.active':'#viewForcePassword.active').waitFor();assert.equal(p.url(),outerUrl);
-        await frame.evaluate(flow=>{
-          loginResponse={success:true,token:'fixture-session /?&%'};
+        await frame.evaluate(({flow,token})=>{
+          loginResponse={success:true,token};
           if(flow==='otp'){document.getElementById('inpOtp').value='123456';doLoginWithOtp({preventDefault(){}});}
           else{document.getElementById('inpForceNewPassword').value='fixture-new-password';document.getElementById('inpForceConfirmPassword').value='fixture-new-password';doForceChangePassword({preventDefault(){}});}
-        },flow);
+        },{flow,token});
       }
-      const link=frame.locator('#loginContinue a');await link.waitFor({state:'visible'});
-      assert.equal(p.url(),outerUrl);assert(frame.url().includes('file=login.html'));assert.equal(await frame.locator('#loginFrame').count(),0);
-      const target=new URL(await link.getAttribute('href'));assert.equal(target.searchParams.get('token'),'fixture-session /?&%');assert.equal(await link.getAttribute('target'),'_top');
-      assert.equal(await frame.locator('#inpPassword').inputValue(),'');assert.equal(await frame.evaluate(()=>pendingPassword),'');
-      assert.equal(p.url(),outerUrl);assert.equal(await frame.locator('#menu-products').count(),0);assert.deepEqual(p.errors,[]);await p.close();
+      await frame.locator('#menu-products').waitFor({state:'visible'});
+      assert.equal(p.url(),outerUrl);assert.equal(await frame.locator('#loginContinue,#viewLogin').count(),0);
+      assert.equal(await frame.evaluate(()=>appHistory.params.page),'home');
+      assert.equal(await frame.evaluate(()=>appHistory.params.token),token);
+      assert.equal(await frame.evaluate(()=>pendingPassword),'');
+      await frame.waitForFunction(()=>apiCalls.some(x=>x.fn==='getDashboardBootstrap'));
+      assert.equal(await frame.evaluate(()=>apiCalls.filter(x=>x.fn==='getHomeScreen').length),1);
+      assert.deepEqual(p.errors,[]);await p.close();
     }
   });
   await check('Rejected login and RPC failure remain on login and never enter index',async()=>{

@@ -80,7 +80,7 @@ test('all V1 operations retain names, private dispatch, response and existing ro
   const expected={viewer: ['getProductById','getProductCatalogPage','getProductCatalogFacets','getProductImageBatch','getAllProducts','getAllMasterDropdowns','getBrands','getCategories','getVendorsFull','getCustomersFull',
     'getZonesFull','getCarsFull','getPurchaseOrderPageData','getTaxInvoicePageData','getTaxInvoiceListData','getQuotationPageData',
     'getQuotationListData','getStockMovements','getStockMovementPage','getDashboardBootstrap','getDashboardDelta','saveTaxInvoice','saveQuotation',
-    'updateQuotationStatus','authGetMyProfile','authChangePassword','authLogout'],
+    'updateQuotationStatus','getHomeScreen','authGetMyProfile','authChangePassword','authLogout'],
     staff:['saveBrand','saveCategory','saveVendor','saveCustomer','saveZone','saveCar','saveProduct','uploadProductImage',
     'deleteProductImage','setPrimaryProductImage','moveProductImage','commitProductImageDraft','generateProductBarcode',
     'saveMasterData','savePurchaseOrder','receiveGoods','updatePurchaseOrderStatus','issueStock','getStockMovementDetail','getStockIssueCorrectionHistory','markQuotationStockIssued'],
@@ -240,11 +240,22 @@ test('every channel-aware page evaluates without a channel and preserves a suppl
 function routingSetup(requireLegacyChannel=false) {
   const s=setup();
   s.c.HtmlService={XFrameOptionsMode:{ALLOWALL:'ALLOWALL'},createTemplateFromFile(name){
-    const template={evaluate(){if(requireLegacyChannel)assert.equal(typeof vm.runInNewContext('frameChannel',template),'string');const output={file:name,html:evaluateTemplate(name+'.html',template),setTitle(){return output;},setXFrameOptionsMode(){return output;}};return output;}};
+    const template={evaluate(){if(requireLegacyChannel)assert.equal(typeof vm.runInNewContext('frameChannel',template),'string');const output={file:name,html:evaluateTemplate(name+'.html',template),getContent(){return output.html;},setTitle(){return output;},setXFrameOptionsMode(){return output;}};return output;}};
     return template;
   }};
   return s;
 }
+test('in-place index rendering requires an authenticated session and uses its token and role',()=>{
+  const s=routingSetup();
+  s.c.getSession_=()=>null;
+  assert.equal(s.c.apiGateway('fixture','getHomeScreen',[],'fixture-agent').__authError,true);
+  s.c.getSession_=()=>s.session('viewer');
+  const html=s.c.apiGateway('fixture','getHomeScreen',[],'fixture-agent');
+  assert.match(html,/id="homeScreen"/);
+  assert.match(html,/var AUTH_TOKEN\s*= "fixture"/);
+  assert.match(html,/var USER_ROLE\s*= "viewer"/);
+  assert.equal(s.writes.length,0);
+});
 test('doGet evaluates every authenticated route, normalizes missing parameters and validates channel',()=>{
   const s=routingSetup();s.c.getSession_=()=>s.session('staff');
   const routes={home:'index',brands:'Master_Brands',categories:'Master_Categories',vendors:'Master_Vendors',zones:'Master_Zones',products:'Master_Products',cars:'Master_Cars',orders:'Purchase_Orders',taxinvoice:'Master_Tax_Invoice',quotation:'Quotation',customers:'Master_Customers',profile:'Profile',manageusers:'Manage_Users',stockissue:'StockIssue'};
