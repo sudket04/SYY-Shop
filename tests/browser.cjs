@@ -546,10 +546,11 @@ async function main(){
       openMovementDetail('old');
     });assert.match(await p.locator('#movementDetailBody').innerText(),/เฉพาะบรรทัดที่เลือก/);assert.match(await p.locator('#movementDetailBody').innerText(),/ไม่ได้บันทึก/);assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getStockMovementDetail').length),0);
     await p.evaluate(()=>{apiHold='getStockMovementDetail';openMovementDetail('A');openMovementDetail('A');openMovementDetail('B');});assert.equal(await p.evaluate(()=>apiPending.length),2);
-    await p.evaluate(()=>apiPending[1]());assert.match(await p.locator('#movementDetailBody').innerText(),/SI-B/);await p.evaluate(()=>apiPending[0]());assert.match(await p.locator('#movementDetailBody').innerText(),/SI-B/);
+    await p.evaluate(()=>apiPending[1]());await p.waitForFunction(()=>!!movementDetailCache['SI-B']);assert.match(await p.locator('#movementDetailBody').innerText(),/SI-B/);
+    await p.evaluate(()=>apiPending[0]());await p.waitForFunction(()=>!!movementDetailCache['SI-A']);assert.match(await p.locator('#movementDetailBody').innerText(),/SI-B/);
     await p.evaluate(()=>{apiHold='';openMovementDetail('A');});assert.match(await p.locator('#movementDetailBody').innerText(),/ข้อมูลที่แสดงยังไม่ครบ/);assert.equal(await p.locator('#movementDetailBody img,#movementDetailBody script').count(),0);assert.equal(await p.evaluate(()=>!!window.injected),false);
-    await p.evaluate(()=>{movementDetailCache=Object.create(null);apiFailure='getStockMovementDetail';openMovementDetail('B');});await p.waitForTimeout(25);assert.match(await p.locator('#movementDetailBody').innerText(),/โหลดรายละเอียดไม่สำเร็จ/);
-    await p.evaluate(()=>apiFailure='');await p.locator('#movementDetailBody').getByRole('button',{name:'ลองอีกครั้ง'}).click();await p.waitForTimeout(25);assert.match(await p.locator('#movementDetailBody').innerText(),/SI-B/);
+    await p.evaluate(()=>{movementDetailCache=Object.create(null);apiFailure='getStockMovementDetail';openMovementDetail('B');});const retry=p.locator('#movementDetailBody').getByRole('button',{name:'ลองอีกครั้ง'});await retry.waitFor();assert.match(await p.locator('#movementDetailBody').innerText(),/โหลดรายละเอียดไม่สำเร็จ/);
+    await p.evaluate(()=>apiFailure='');await retry.click();await p.waitForFunction(()=>!!movementDetailCache['SI-B']);assert.match(await p.locator('#movementDetailBody').innerText(),/SI-B/);
     await p.evaluate(()=>{movementDetailCache=Object.create(null);apiHold='getStockMovementDetail';apiPending=[];openMovementDetail('A');loadMovements();apiPending[0]();});assert.equal(await p.locator('#movementDetailModal').isVisible(),false);assert.equal(await p.evaluate(()=>Object.keys(movementDetailCache).length),0);
     assert.deepEqual(p.errors,[]);await p.close();
   });
@@ -1009,7 +1010,7 @@ async function main(){
     assert.equal(await p.evaluate(()=>syyLocalGet('draft','quotation')?.fields.inpNote),'Unsaved through startup');
     assert.deepEqual(p.errors,[]);await p.close();
   });
-  await check('Unknown document save disables resubmission while retaining the editable draft',async()=>{
+  await check('Unknown document save retains the draft and a purchase order retries with the same request ID',async()=>{
     for(const file of ['Quotation.html','Master_Tax_Invoice.html','Purchase_Orders.html']){
       const p=await pageFor(file);await p.evaluate(()=>{
         if(typeof saveQuotationNow==='function'){addToBasket('P1');document.getElementById('selCustomer').value='C1';apiFailure='saveQuotation';saveQuotationNow();}
@@ -1017,8 +1018,14 @@ async function main(){
         else{pendingConfirmVendor={vendorId:'V1',vendorName:'Vendor',items:[Object.assign({},fixtureProduct,{suggestedQty:1})]};qtyState.P1=1;checkedState.P1=true;document.getElementById('btnConfirmSave').disabled=false;apiFailure='savePurchaseOrder';submitCreateOrder();}
       });await p.waitForFunction(()=>syyUxBusy===0);
       await p.evaluate(()=>{if(typeof saveQuotationNow==='function')saveQuotationNow();else if(typeof closeInvoiceModal==='function')handleSubmit();else submitCreateOrder();});
-      assert.equal(await p.evaluate(()=>apiCalls.filter(x=>/^save(Quotation|TaxInvoice|PurchaseOrder)$/.test(x.fn)).length),1);
-      assert.equal(await p.evaluate(()=>Object.values(syyUnknownWrites).some(Boolean)),true);assert.deepEqual(p.errors,[]);await p.close();
+      if(file==='Purchase_Orders.html'){
+        const requests=await p.evaluate(()=>apiCalls.filter(r=>r.fn==='savePurchaseOrder').map(r=>r.args[0].requestId));
+        assert.equal(requests.length,2);assert(requests[0]);assert.equal(requests[0],requests[1]);
+      }else{
+        assert.equal(await p.evaluate(()=>apiCalls.filter(x=>/^save(Quotation|TaxInvoice)$/.test(x.fn)).length),1);
+        assert.equal(await p.evaluate(()=>Object.values(syyUnknownWrites).some(Boolean)),true);
+      }
+      assert.deepEqual(p.errors,[]);await p.close();
     }
   });
   await check('Server search applies exact document number and dates without loading all and retains old data on failure',async()=>{
@@ -1100,6 +1107,13 @@ async function main(){
     assert(await footerFits(pages.last()));
     const pdf=await p.pdf({format:'A4',printBackground:true,preferCSSPageSize:true});
     assert.equal((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length,await pages.count());
+    await p.emulateMedia({media:'screen'});
+    await p.evaluate(()=>{closeViewModal();openViewModal('TX1',{...fixtureInvoice,items:[{name:'รายการทดสอบความยาวไทย '.repeat(750),qty:1,unit:'ชิ้น',unitPrice:100}]});});
+    assert((await pages.count())>1);
+    assert.equal(await pages.locator('tbody .col-no').allTextContents().then(a=>a.filter(Boolean).join(',')),'1');
+    assert.equal(await pages.locator('tbody .col-amount').allTextContents().then(a=>a.filter(Boolean).length),1);
+    await p.emulateMedia({media:'print'});
+    assert.equal((await p.pdf({format:'A4',preferCSSPageSize:true})).toString('latin1').match(/\/Type\s*\/Page\b/g).length,await pages.count());
     assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Browser Back restores the active document frame and keeps its draft',async()=>{
@@ -1150,6 +1164,28 @@ async function main(){
     });await p.locator('#loginAlert.error.show').waitFor();assert.match(await p.locator('#loginAlert').innerText(),/fixture rejected/);assert(new URL(p.url()).searchParams.has('file'));
     await p.evaluate(()=>{apiFailure='authLogin';doLogin({preventDefault(){}});});await p.waitForFunction(()=>document.getElementById('loginAlert').innerText.includes('mock network failure'));
     assert.equal(await p.locator('#btnLogin').isEnabled(),true);assert.equal(await p.locator('#viewLogin.active').count(),1);assert(new URL(p.url()).searchParams.has('file'));assert.deepEqual(p.errors,[]);await p.close();
+  });
+  await check('Login opening recovers a stalled home request and email reset returns to login inside the sandbox',async()=>{
+    const p=await context.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));
+    await p.clock.install();await p.goto('http://127.0.0.1:'+port+'/?fixture=login-sandbox');
+    const frame=p.frames().find(f=>f.url().includes('file=login.html'));
+    await frame.waitForFunction(()=>typeof redirectToHome==='function');
+    await frame.evaluate(()=>{apiHold='getHomeScreen';redirectToHome('mock-session');});
+    assert.equal(await frame.locator('#openingRetry').isVisible(),false);
+    await p.clock.fastForward(16000);await frame.locator('#openingRetry').click();
+    await frame.evaluate(()=>{apiPending.shift()();});
+    assert.equal(await frame.locator('#openingRetry').isVisible(),false);
+    await frame.evaluate(html=>{const previous=respond;respond=(name,args)=>name==='getHomeScreen'?html:previous(name,args);apiHold='';apiPending.shift()();},render('index.html','staff'));
+    await frame.locator('#menu-products').waitFor();
+    await p.goto('http://127.0.0.1:'+port+'/?fixture=login-sandbox');
+    const resetFrame=p.frames().find(f=>f.url().includes('file=login.html'));
+    await resetFrame.evaluate(()=>{
+      showView('viewResetFromEmail');document.getElementById('resetFromEmailForm').style.display='block';RESET_TOKEN='mock-reset';
+      document.querySelectorAll('#resetFromEmailForm input[type=password]').forEach(el=>{el.value='Mock-password-1';});
+      document.getElementById('btnResetFromEmail').click();
+    });
+    await resetFrame.locator('#viewLogin.active').waitFor();
+    assert.equal(await resetFrame.evaluate(()=>RESET_TOKEN),'');assert.deepEqual(errors,[]);await p.close();
   });
   await check('Product type shows genuine, replacement and pending with older column preferences and viewer access',async()=>{
     const p=await pageFor('Master_Products.html','viewer');await p.evaluate(()=>{

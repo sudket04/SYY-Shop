@@ -1507,7 +1507,7 @@ function replayDocumentCreate_(request, collection, resultKey, mapper) {
   catch (e) { if (e.httpStatus === 404) return null; throw e; }
   var fields = receipt.fields || {};
   if (!safeEquals_(parseFirestoreValue_(fields.Request_Fingerprint) || "", request.fingerprint))
-    return {success:false, message:"รหัสคำขอนี้ถูกใช้กับข้อมูลอื่นแล้ว กรุณาตรวจสอบทะเบียนก่อนทำรายการใหม่"};
+    return {success:false, requestConflict:true, message:"รหัสคำขอนี้ถูกใช้กับข้อมูลอื่นแล้ว กรุณาตรวจสอบทะเบียนก่อนทำรายการใหม่"};
   var id = parseFirestoreValue_(fields.Document_ID), number = parseFirestoreValue_(fields.Doc_No);
   var result = {success:true, id:id, replayed:true, message:"บันทึกเอกสาร " + number + " ไว้แล้ว"};
   try {
@@ -1516,7 +1516,7 @@ function replayDocumentCreate_(request, collection, resultKey, mapper) {
     result.updateTime = doc.updateTime;
     // A lost commit response can interrupt the normal year registration.
     var isQuote = resultKey === "quotation";
-    var date = isQuote ? result.quotation.quoteDate : result.invoice.invoiceDate;
+    var date = isQuote ? result.quotation.quoteDate : resultKey === 'invoice' ? result.invoice.invoiceDate : '';
     if (isValidBusinessDate_(date)) {
       var yearBE = Number(date.slice(0,4)) + 543;
       if (appendYearMeta_(isQuote ? QUOTATION_YEARS_ID : TAX_INVOICE_YEARS_ID, yearBE, isQuote ? discoverQuotationYears_ : null))
@@ -1529,17 +1529,18 @@ function replayDocumentCreate_(request, collection, resultKey, mapper) {
 }
 
 function commitDocumentCreate_(request, collection, prefix, type, number, fields, resultKey, mapper) {
-  var numberId = type + "__" + number.replace(/[^A-Za-z0-9]/g, "_");
+  var numberId = number && type + "__" + number.replace(/[^A-Za-z0-9]/g, "_");
   for (var attempt = 0; attempt < 2; attempt++) {
     var id = allocateNextAutoId_(collection, prefix, attempt > 0);
     var doc = {name:fsDocPath_(collection,id), fields:mapToFirestoreFields_(fields)};
-    var receipt = {Doc_No:number, Document_ID:id, Request_Fingerprint:request.fingerprint, Reserved_At:new Date().toISOString()};
+    var receipt = {Doc_No:number||id, Document_ID:id, Request_Fingerprint:request.fingerprint, Reserved_At:new Date().toISOString()};
     try {
-      var result = fsCommit_([
+      var writes=[
         {update:doc,currentDocument:{exists:false}},
-        {update:{name:fsDocPath_(DOC_NO_RESERVATION_COLLECTION,numberId),fields:mapToFirestoreFields_({Doc_No:number,Reserved_At:receipt.Reserved_At})},currentDocument:{exists:false}},
         {update:{name:fsDocPath_(DOC_NO_RESERVATION_COLLECTION,request.id),fields:mapToFirestoreFields_(receipt)},currentDocument:{exists:false}}
-      ], true);
+      ];
+      if(numberId)writes.push({update:{name:fsDocPath_(DOC_NO_RESERVATION_COLLECTION,numberId),fields:mapToFirestoreFields_({Doc_No:number,Reserved_At:receipt.Reserved_At})},currentDocument:{exists:false}});
+      var result = fsCommit_(writes, true);
       if (result.ok) {
         var version = ((result.writeResults || [])[0] || {}).updateTime || "";
         return {success:true, id:id, updateTime:version, message:"บันทึกข้อมูลเรียบร้อย"};
@@ -2661,6 +2662,7 @@ function readFolderBackup_(folderId,sourceProjectId,start) {
 }
 function restoreFolderBackup_(folderId,restoreMode,options) {
   var result={success:false,dryRun:options.confirmRestore!==true,restored:{},errors:[],imagesIncluded:false};
+  var lock=null,started=Date.now();
   try{
     var backup=readFolderBackup_(folderId,options.sourceProjectId),all=Object.keys(backup.documents),paths=all;
     if(restoreMode&&restoreMode!=='all'){
@@ -2671,25 +2673,59 @@ function restoreFolderBackup_(folderId,restoreMode,options) {
     if(result.dryRun){result.success=true;return result;}
     var target=String(options.targetProjectId||'');
     if(!/^[a-z][a-z0-9-]{4,62}$/.test(target)||target===backup.manifest.projectId||target!==PROJECT_ID||options.confirmStagingScript!==true)throw new Error('ต้องกู้คืนจากสคริปต์ Staging ไปยัง DB ว่างเท่านั้น');
-    if(backupCollectionIds_([''],backupReadTime_(),Date.now()).length)throw new Error('Staging ต้องว่างก่อนกู้คืน');
     if(paths.some(function(path){return path.split('/')[0]==='Master_Users';})&&!options.restoreProperties)throw new Error('กู้คืนบัญชีต้องกู้คืน Script Properties ใน Staging ด้วย');
+    var restoreLock=LockService.getScriptLock();
+    if(!restoreLock.tryLock(1000))throw new Error('มีงานกู้คืนกำลังทำงาน กรุณาลองใหม่');
+    lock=restoreLock;
+    var properties=PropertiesService.getScriptProperties(),key='SYY_BACKUP_RESTORE_V3';
+    var signature=backupJsonDigest_([target,folderId,backup.manifest,restoreMode||'all',!!options.restoreProperties]);
+    var saved=properties.getProperty(key),job=saved?JSON.parse(saved):null;
+    if(job&&job.signature!==signature)throw new Error('มีงานกู้คืนค้างอยู่ กรุณาใช้ Backup และตัวเลือกเดิม');
+    if(job&&(!Number.isSafeInteger(job.next)||job.next<0||job.next>paths.length||typeof job.seed!=='string'||typeof job.pending!=='boolean'))throw new Error('สถานะงานกู้คืนไม่ถูกต้อง กรุณาตรวจสอบ Staging');
+    if(!job){
+      if(backupCollectionIds_([''],backupReadTime_(),started).length)throw new Error('Staging ต้องว่างก่อนกู้คืน');
+      job={signature:signature,seed:Utilities.getUuid(),next:0,pending:false};
+    }
+    function checkpoint(){properties.setProperty(key,JSON.stringify(job));}
+    paths.sort();
     var restoresGallery = !restoreMode || restoreMode === 'all';
     var writes=paths.map(function(path){
       var fields=JSON.parse(JSON.stringify(backup.documents[path].fields)), collection=path.split('/')[0];
-      if(collection==='Master_Users') fields.Session_Version={stringValue:Utilities.getUuid()};
+      if(collection==='Master_Users') fields.Session_Version={stringValue:backupJsonDigest_([job.seed,path])};
       if(collection==='Master_Products' && !restoresGallery) delete fields.Has_Image;
       return {update:{name:'projects/'+target+'/databases/(default)/documents/'+path,fields:fields},currentDocument:{exists:false}};
     });
-    for(var i=0;i<writes.length;){
+    function count(part){part.forEach(function(w){var path=w.update.name.split('/documents/')[1],col=path.slice(0,path.lastIndexOf('/'));result.restored[col].restored++;});}
+    function reconcile(part){
+      var expected=Object.create(null),found=0,seen=new Set();
+      part.forEach(function(w){expected[w.update.name]=w.update.fields;});
+      var response=UrlFetchApp.fetch(backupEndpoint_()+':batchGet',{method:'post',headers:getAuthHeader_(),contentType:'application/json',payload:JSON.stringify({documents:Object.keys(expected)}),muteHttpExceptions:true});
+      if(response.getResponseCode()!==200)throw new Error('ตรวจสอบชุดกู้คืนค้างไม่สำเร็จ กรุณาลองใหม่');
+      JSON.parse(response.getContentText()).forEach(function(row){
+        var name=row.found&&row.found.name||row.missing;
+        if(!expected[name]||seen.has(name))throw new Error('ผลตรวจสอบชุดกู้คืนไม่ครบ');
+        seen.add(name);
+        if(row.found){if(backupJsonDigest_(row.found.fields||{})!==backupJsonDigest_(expected[name]))throw new Error('ข้อมูล Staging ต่างจาก Backup กรุณาตรวจสอบก่อนทำต่อ');found++;}
+      });
+      if(seen.size!==part.length||found&&found!==part.length)throw new Error('ผลตรวจสอบชุดกู้คืนไม่ครบ กรุณาตรวจสอบ Staging');
+      return found===part.length;
+    }
+    count(writes.slice(0,job.next));
+    for(var i=job.next;i<writes.length;){
+      backupCheckDeadline_(started);
       var part=[],bytes=13;
       while(i<writes.length&&part.length<450){var size=Utilities.newBlob(JSON.stringify(writes[i])).getBytes().length;if(size+13>8*1024*1024)throw new Error('Backup document ใหญ่เกินขนาดกู้คืน');if(part.length&&bytes+size+1>8*1024*1024)break;bytes+=size+1;part.push(writes[i++]);}
-      var response=UrlFetchApp.fetch(backupEndpoint_()+':commit',{method:'post',headers:getAuthHeader_(),contentType:'application/json',payload:JSON.stringify({writes:part}),muteHttpExceptions:true});
-      if(response.getResponseCode()!==200)throw new Error('กู้คืนไม่ครบ หยุดก่อนชุดถัดไป กรุณาตรวจ Staging');
-      part.forEach(function(w){var path=w.update.name.split('/documents/')[1],col=path.slice(0,path.lastIndexOf('/'));result.restored[col].restored++;});
+      if(!job.pending||!reconcile(part)){
+        job.pending=true;checkpoint();
+        var response=UrlFetchApp.fetch(backupEndpoint_()+':commit',{method:'post',headers:getAuthHeader_(),contentType:'application/json',payload:JSON.stringify({writes:part}),muteHttpExceptions:true});
+        if(response.getResponseCode()!==200)throw new Error('กู้คืนยังไม่ครบ กรุณาเรียกด้วย Backup และตัวเลือกเดิมเพื่อทำต่อ');
+        if(!reconcile(part))throw new Error('ยังยืนยันข้อมูลชุดที่กู้คืนไม่ได้ กรุณาเรียกด้วย Backup และตัวเลือกเดิมเพื่อทำต่อ');
+      }
+      count(part);job.next=i;job.pending=false;checkpoint();
     }
     if(options.restoreProperties){var props=JSON.parse(JSON.stringify(backup.scriptProperties));Object.keys(props).forEach(function(key){if(/^SYY_BACKUP_/.test(key))delete props[key];});PropertiesService.getScriptProperties().setProperties(props,false);}
-    Object.keys(result.restored).forEach(function(col){clearCollectionCache_(col.split('/')[0]);});result.success=true;
-  }catch(e){result.errors.push(e.message);}return result;
+    Object.keys(result.restored).forEach(function(col){clearCollectionCache_(col.split('/')[0]);});properties.deleteProperty(key);result.success=true;
+  }catch(e){result.errors.push(e.message);}finally{if(lock)lock.releaseLock();}return result;
 }
 function restoreFromBackup_(fileId, restoreMode, options) {
   options=options||{};
@@ -2848,24 +2884,32 @@ function buildLowStockList_(vendorMap) {
   return result;
 }
 
-function savePurchaseOrder_(d) {
+function savePurchaseOrder_(d, callerUsername) {
   d = d || {};
   if (!validDateOnly_(d.orderDate)) return {success:false, message:"วันที่สั่งซื้อไม่ถูกต้อง"};
   if (["Pending","Ordered"].indexOf(d.status || "Pending") < 0) return {success:false, message:"สถานะใบสั่งซื้อไม่ถูกต้อง"};
   var items = Array.isArray(d.items) ? d.items : [];
-  if (!d.vendorId)   return { success: false, title: "ข้อมูลไม่ครบ", message: "กรุณาระบุผู้จัดจำหน่าย" };
+  if (!validDocumentId_(d.vendorId)) return { success: false, title: "ข้อมูลไม่ครบ", message: "กรุณาระบุผู้จัดจำหน่าย" };
   if (!items.length) return { success: false, title: "ข้อมูลไม่ครบ", message: "กรุณาเลือกสินค้าอย่างน้อย 1 รายการ" };
 
   if (items.length > 200 || items.some(function(it) {return !it || !validDocumentId_(it.productCode) || !validBusinessNumber_(it.qty,0,true) || !validBusinessNumber_(it.costPrice,0,false);})) return {success:false, message:"จำนวนและต้นทุนสินค้าต้องถูกต้อง"};
-  var seenCodes = {};
+  var request=documentCreateRequest_('PurchaseOrder',d,callerUsername||getCurrentUsername_());
+  if(!request)return {success:false,message:'กรุณารีเฟรชหน้าสั่งซื้อเพื่อส่งรายการพร้อมรหัสคำขอ'};
+  var replay=replayDocumentCreate_(request,'Purchase_Orders','po',purchaseOrderDto_);
+  if(replay)return replay;
+  var codes=items.map(function(item){return item.productCode;}),productNames=Object.create(null);
+  if(new Set(codes).size!==codes.length)return {success:false,message:'สินค้าซ้ำในใบสั่งซื้อ'};
   try {
     readExistingDocument_("Master_Vendors", d.vendorId);
-    items.forEach(function(it) {
-      if (seenCodes[it.productCode]) throw new Error("สินค้าซ้ำในใบสั่งซื้อ");
-      seenCodes[it.productCode] = true;
-      var doc = readExistingDocument_("Master_Products", it.productCode);
-      it.productName = parseFirestoreValue_((doc.fields || {}).Product_Name) || it.productCode;
+    var names=codes.map(function(code){return fsDocPath_('Master_Products',code);}),pending=new Set(names);
+    var response=UrlFetchApp.fetch(backupEndpoint_()+':batchGet',{method:'post',headers:getAuthHeader_(),contentType:'application/json',payload:JSON.stringify({documents:names,mask:{fieldPaths:['Product_Name']}}),muteHttpExceptions:true});
+    if(response.getResponseCode()!==200)throw Error('ตรวจสอบสินค้าก่อนสั่งซื้อไม่สำเร็จ');
+    JSON.parse(response.getContentText()).forEach(function(row){
+      var found=row.found;
+      if(!found||!pending.delete(found.name))throw Error('มีสินค้าหายไปหรือข้อมูลสินค้าไม่ครบ กรุณารีเฟรช');
+      var code=found.name.split('/').pop();productNames[code]=parseFirestoreValue_((found.fields||{}).Product_Name)||code;
     });
+    if(pending.size)throw Error('ข้อมูลสินค้าไม่ครบ กรุณารีเฟรช');
   } catch (e) {return {success:false, message:e.message};}
   var totalQty = 0, totalAmount = 0;
   items = items.map(function(it) {
@@ -2875,7 +2919,7 @@ function savePurchaseOrder_(d) {
     totalAmount += qty * cost;
     return {
       productCode : it.productCode,
-      productName : it.productName,
+      productName : productNames[it.productCode],
       qty         : qty,
       costPrice   : cost,
       receivedQty : 0
@@ -2894,8 +2938,9 @@ function savePurchaseOrder_(d) {
     Note          : String(d.note || "")
   };
 
-  var result=saveMasterData_("Purchase_Orders","PO",null,dataObject,null);
-  if(result.success)result.po=purchaseOrderDto_({id:result.id,fields:mapToFirestoreFields_(dataObject)},{});
+  var result=commitDocumentCreate_(request,'Purchase_Orders','PO','PurchaseOrder',null,dataObject,'po',purchaseOrderDto_);
+  if(result.numberConflict)return {success:false,message:'ยังจัดสรรเลขใบสั่งซื้อไม่ได้ กรุณาลองอีกครั้ง'};
+  if(result.success&&!result.replayed)result.po=purchaseOrderDto_({id:result.id,fields:mapToFirestoreFields_(dataObject)},{});
   return result;
 }
 
@@ -3870,7 +3915,7 @@ function apiGateway(token, fnName, args, userAgent, clientCache) {
     }
 
     var identityPositions = {resetUserPassword:1, toggleUserStatus:2, updateUserAccount:4,
-      issueStock:1, receiveGoods:1, saveQuotation:1, saveTaxInvoice:1, markQuotationStockIssued:2,
+      issueStock:1, receiveGoods:1, saveQuotation:1, saveTaxInvoice:1, savePurchaseOrder:1, markQuotationStockIssued:2,
       getStockIssueCorrectionPreview:1,correctStockIssue:1};
     a = a.slice();
     if (Object.prototype.hasOwnProperty.call(identityPositions, fnName)) {

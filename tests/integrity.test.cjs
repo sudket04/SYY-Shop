@@ -259,15 +259,26 @@ test('recovery code is consumed only after a successful preconditioned write',()
 test('product and PO validation rejects invalid references, finite prices, quantities and calendar dates',()=>{
   const s=setup();s.seed();
   for(const d of [{productName:''},{productName:'X',costPrice:-1},{productName:'X',sellingPrice:'1x'},{productName:'X',status:'arbitrary'},{productName:'X',brandId:'missing'}])assert.equal(s.c.saveProduct_(d).success,false);
-  const order={vendorId:'V1',orderDate:'2026-10-11',items:[{productCode:'P1',qty:1,costPrice:50}]};
+  const order={requestId:'po-validation-01',vendorId:'V1',orderDate:'2026-10-11',items:[{productCode:'P1',qty:1,costPrice:50}]};
   for(const d of [{orderDate:'2026-02-31'},{vendorId:'missing'},{status:'Received'},{items:[{productCode:'P1',qty:0,costPrice:50}]},{items:[{productCode:'P1',qty:1,costPrice:Infinity}]}])assert.equal(s.c.savePurchaseOrder_({...order,...d}).success,false);
   assert.equal(s.commits.length,0);assert.equal(s.calls.filter(x=>x.options.method==='patch').length,0);
 });
 test('valid PO input retains zero negotiated cost, quantities, real product names and selected vendor',()=>{
-  const s=setup();s.seed();let stored;s.c.saveMasterData_=(col,prefix,id,data)=>{stored=plain(data);return {success:true,id:'PO-new'};};
-  const result=s.c.savePurchaseOrder_({vendorId:'V1',orderDate:'2026-10-11',status:'Ordered',items:[{productCode:'P1',productName:'Forged',qty:1.5,costPrice:0}]});
-  assert.equal(result.success,true);assert.equal(stored.Total_Qty,1.5);assert.equal(stored.Total_Amount,0);assert.equal(stored.Vendor_ID,'V1');assert.equal(JSON.parse(stored.Items_JSON)[0].productName,'Part');
-  for(const costPrice of [true,'',[],{},'0x10'])assert.equal(s.c.savePurchaseOrder_({vendorId:'V1',orderDate:'2026-10-11',items:[{productCode:'P1',qty:1,costPrice}]}).success,false);
+  const s=gatewayFixture('staff');
+  const payload={requestId:'po-create-0001',vendorId:'V1',orderDate:'2026-10-11',status:'Ordered',items:[{productCode:'P1',productName:'Forged',qty:1.5,costPrice:0}]};
+  for(const costPrice of [true,'',[],{},'0x10'])assert.equal(s.api('savePurchaseOrder',{...payload,items:[{productCode:'P1',qty:1,costPrice}]}).success,false);
+  for(let i=2;i<=20;i++){
+    s.put('Master_Products/P'+i,{Product_Name:'Item '+i});
+    payload.items.push({productCode:'P'+i,qty:1,costPrice:0});
+  }
+  s.c.loseCommitResponse=true;
+  const result=s.api('savePurchaseOrder',plain(payload));
+  assert.equal(result.success,true);assert.equal(result.replayed,true);assert.equal(result.po.totalQty,20.5);assert.equal(result.po.totalAmount,0);assert.equal(result.po.vendorId,'V1');assert.equal(result.po.items[0].productName,'Part');
+  assert.equal(s.api('savePurchaseOrder',plain(payload)).id,result.id);
+  assert.equal(s.api('savePurchaseOrder',{...payload,note:'changed'}).success,false);
+  const batch=s.calls.filter(x=>x.url.endsWith(':batchGet'));
+  assert.equal(batch.length,1);assert.equal(JSON.parse(batch[0].options.payload).documents.length,20);
+  assert.equal([...s.docs.keys()].filter(key=>key.startsWith('Purchase_Orders/')).length,1);
 });
 test('confirmed retries return current stock without replacing a successful result on refresh errors',()=>{
   const s=setup();s.seed();assert.equal(s.c.issueStock_(issue,'staff').success,true);

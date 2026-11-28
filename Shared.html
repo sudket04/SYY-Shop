@@ -685,7 +685,7 @@ function syyCallApiRaw(fnName,args,onSuccess,onFailure,clientCache,requestOption
     return {queueMs:queueMs+(phase==='queue'?now-queueAt:0),transportMs:transportMs+(phase==='transport'?now-dispatchAt:0),traceId:traceId};
   }
   function settled(failed){if(done)return false;done=true;clearTimeout(timer);clearTimeout(retryTimer);syyUxBusy=Math.max(0,syyUxBusy-1);syyUxFailed=!!failed;if(!failed&&isRead)syyUxLoaded=Date.now();syyUxStatus();return true;}
-  function fail(error){if(!settled(true))return;error=error||{};if(syyWriteButtons[fnName]&&!(fnName==='saveProduct'&&args&&args[0]&&args[0].docId))syyUnknownWrites[fnName]=true;try{if(onFailure)onFailure({message:syyErrorMessage(error),auth:!!error.auth,code:error.code||'READ_FAILED',dispatched:rpcDispatched,retryable:error.retryable===true,retryAfterMs:Number(error.retryAfterMs)||0,restartPage:error.restartPage===true,timeout:error.timeout===true,timing:isRead?timing():undefined});else swyError('ดำเนินการไม่สำเร็จ',esc(syyErrorMessage(error)));}finally{syyLockUnknownWrite(fnName);syyDraftFlush();}}
+  function fail(error){if(!settled(true))return;error=error||{};var input=args&&args[0];if(syyWriteButtons[fnName]&&!(fnName==='saveProduct'&&input&&input.docId)&&!(fnName==='savePurchaseOrder'&&input&&input.requestId))syyUnknownWrites[fnName]=true;try{if(onFailure)onFailure({message:syyErrorMessage(error),auth:!!error.auth,code:error.code||'READ_FAILED',dispatched:rpcDispatched,retryable:error.retryable===true,retryAfterMs:Number(error.retryAfterMs)||0,restartPage:error.restartPage===true,timeout:error.timeout===true,timing:isRead?timing():undefined});else swyError('ดำเนินการไม่สำเร็จ',esc(syyErrorMessage(error)));}finally{syyLockUnknownWrite(fnName);syyDraftFlush();}}
   function valid(){
     if(done)return false;
     if(typeof requestOptions.mayRun==='function'&&!requestOptions.mayRun()){fail({code:'READ_SUPERSEDED',message:'คำขอนี้ถูกแทนที่ด้วยข้อมูลล่าสุดแล้ว'});return false;}
@@ -1167,16 +1167,27 @@ function syyPatchRows(body,html){
   });previous.forEach(function(row){if(!retained.has(row))row.remove();});
   if(focused&&focused.isConnected&&document.activeElement!==focused)focused.focus({preventScroll:true});
 }
-function syyPrintPages(items,maxRows,build,host){
+function syyPrintPages(items,maxRows,build,host,splitRow){
   // Measure using the actual A4 width and font, including Thai wrapping and the final totals.
   var revision=host.syyPrintRevision=(host.syyPrintRevision||0)+1;
   var probe=document.createElement('div');probe.className='syy-print-probe';document.body.appendChild(probe);
   var chunks=[],chunk=[],offset=0,limit=950;
-  items.forEach(function(item,index){var candidate=chunk.concat([item]);probe.innerHTML=build(candidate,1,1,index===items.length-1,offset);var page=probe.firstElementChild;var overflowing=page&&page.scrollHeight>limit;
-    if(chunk.length&&(candidate.length>maxRows||overflowing)){chunks.push(chunk);offset+=chunk.length;chunk=[item];}else chunk=candidate;
+  function fits(rows,last){probe.innerHTML=build(rows,1,2,last,offset);return probe.firstElementChild.scrollHeight<=limit;}
+  function flush(){chunks.push(chunk);offset+=chunk.length;chunk=[];}
+  items.forEach(function(item,index){
+    var last=index===items.length-1,candidate=chunk.concat([item]);
+    if(chunk.length&&(candidate.length>maxRows||!fits(candidate,last)))flush();
+    if(!chunk.length&&splitRow){
+      while(!fits([item],last)){
+        var parts=splitRow(item,function(head){return fits([head],false);});
+        if(!parts)break;
+        chunk=[parts[0]];flush();item=parts[1];
+      }
+    }
+    chunk.push(item);
   });if(chunk.length||!chunks.length)chunks.push(chunk);
   host.innerHTML=chunks.map(function(rows,i){var start=chunks.slice(0,i).reduce(function(n,x){return n+x.length;},0);return build(rows,i+1,chunks.length,i===chunks.length-1,start);}).join('');probe.remove();
-  if(document.fonts&&document.fonts.status==='loading'){document.fonts.ready.then(function(){if(host.syyPrintRevision===revision&&host.isConnected)syyPrintPages(items,maxRows,build,host);});}
+  if(document.fonts&&document.fonts.status==='loading'){document.fonts.ready.then(function(){if(host.syyPrintRevision===revision&&host.isConnected)syyPrintPages(items,maxRows,build,host,splitRow);});}
   return chunks.length;
 }
 var syyUnknownWrites={},syyWriteButtons={saveQuotation:'btnSaveQuote',saveTaxInvoice:'modalBtnSave',savePurchaseOrder:'btnConfirmSave',saveProduct:'modalBtnSave'};

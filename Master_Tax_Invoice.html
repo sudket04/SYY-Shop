@@ -63,6 +63,7 @@
   .print-items-table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:4px}
   .print-items-table th{position:static;background:transparent;color:#1e293b;border-bottom:2px solid var(--primary);border-top:none;text-align:center;padding:6px 8px;font-weight:700}
   .print-items-table td{padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+  .print-items-table td:nth-child(2){overflow-wrap:anywhere}
   .print-items-table tbody tr td{height:22px}
   .print-items-table .col-no{width:40px;text-align:center}
   .print-items-table .col-qty{width:55px;text-align:center}
@@ -112,7 +113,7 @@
   .syy-print-probe .invoice-a4-page{width:186mm!important}
   @media print{
     body:has(#viewModal.active){display:block;height:auto;overflow:visible!important;margin:0;padding:0}
-    body:has(#viewModal.active) > :not(#viewModal){display:none!important}
+    body:has(#viewModal.active) > :not(#viewModal):not(.syy-print-probe){display:none!important}
     #viewModal.active,#viewModal .modal-view,#viewModal .modal-body{position:static;display:block;width:100%;max-width:none;max-height:none;overflow:visible;padding:0!important;margin:0;background:#fff!important;box-shadow:none;border-radius:0}
     #viewModal .modal-header,#viewModal .modal-footer{display:none}
     .a4-page{width:auto;min-height:276mm;margin:0;padding:0;box-shadow:none;page-break-after:always}
@@ -1342,14 +1343,14 @@ var A4_ROWS_PER_PAGE = 14;   // จำนวนแถวสูงสุดต่
 
 function buildA4Page(item, pageItems, pageNo, totalPages, isLastPage,offset) {
   var rowsHtml = pageItems.map(function(it, idx) {
-    var runningNo = (offset||0)+idx+1;
+    var runningNo = it.continuation?'':it.printLine||((offset||0)+idx+1);
     return '<tr>' +
       '<td class="col-no">' + runningNo + '</td>' +
       '<td>' + esc(it.name) + '</td>' +
-      '<td class="col-qty">' + esc(it.qty) + '</td>' +
-      '<td class="col-unit">' + esc(it.unit || '-') + '</td>' +
-      '<td class="col-price">' + fmtMoneyPlain(it.unitPrice) + '</td>' +
-      '<td class="col-amount">' + fmtMoneyPlain(Number.isFinite(it.lineTotal)?it.lineTotal:it.qty * it.unitPrice) + '</td>' +
+      '<td class="col-qty">' + (it.continuation?'':esc(it.qty)) + '</td>' +
+      '<td class="col-unit">' + (it.continuation?'':esc(it.unit || '-')) + '</td>' +
+      '<td class="col-price">' + (it.continuation?'':fmtMoneyPlain(it.unitPrice)) + '</td>' +
+      '<td class="col-amount">' + (it.continuation?'':fmtMoneyPlain(Number.isFinite(it.lineTotal)?it.lineTotal:it.qty * it.unitPrice)) + '</td>' +
     '</tr>';
   }).join('');
 
@@ -1396,14 +1397,25 @@ function buildA4Page(item, pageItems, pageNo, totalPages, isLastPage,offset) {
   '</div>';
 }
 
+function splitInvoicePrintRow(item,fits){
+  var name=String(item.name||'');
+  var letters=typeof Intl.Segmenter==='function'?Array.from(new Intl.Segmenter('th').segment(name),function(part){return part.segment;}):Array.from(name);
+  var low=1,high=letters.length-1,best=0;
+  while(low<=high){
+    var middle=Math.floor((low+high)/2);
+    if(fits(Object.assign({},item,{name:letters.slice(0,middle).join('')}))){best=middle;low=middle+1;}else high=middle-1;
+  }
+  if(!best)return null;
+  return [Object.assign({},item,{name:letters.slice(0,best).join('')}),Object.assign({},item,{name:letters.slice(best).join(''),continuation:true})];
+}
 function openViewModal(docId, savedInvoice) {
   if(invoicePdfBusy){toast('กำลังสร้าง PDF กรุณารอให้เสร็จ','warn');return;}
   var item = savedInvoice || invoicesCache.find(function(x) { return x.id === docId; });
   if (!item) { toast('ไม่พบข้อมูลใบกำกับภาษีนี้','err'); return; }
   item=JSON.parse(JSON.stringify(item));currentPrintInvoice = item;
 
-  var items = item.items || [];
-var totalPages=syyPrintPages(items,A4_ROWS_PER_PAGE,function(rows,p,total,last,offset){return buildA4Page(item,rows,p,total,last,offset);},document.getElementById('printArea'));
+  var items=(item.items||[]).map(function(row,i){return Object.assign({},row,{printLine:i+1,continuation:false});});
+  var totalPages=syyPrintPages(items,A4_ROWS_PER_PAGE,function(rows,p,total,last,offset){return buildA4Page(item,rows,p,total,last,offset);},document.getElementById('printArea'),splitInvoicePrintRow);
   document.getElementById('viewModalTitle').innerText = '🔍 ใบกำกับภาษี ' + item.invoiceNo;
   document.getElementById('printPageInfo').innerText =
     totalPages > 1 ? 'เอกสารทั้งหมด ' + totalPages + ' หน้า (ขนาด A4) — พิมพ์ได้ครบทุกหน้าอัตโนมัติ' : 'เอกสาร 1 หน้า (ขนาด A4)';

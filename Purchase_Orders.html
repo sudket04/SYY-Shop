@@ -336,6 +336,7 @@
   var qtyState        = {};   // { productCode: qty } จำนวนที่จะสั่ง (แก้ไขได้)
   var historyStatusFilter = 'all';
   var pendingConfirmVendor = null; // ข้อมูล vendor ที่กำลังจะสร้าง PO อยู่ใน modal ยืนยัน
+  var pendingOrderRequest = null;
   var lastCreatedOrderForExport = null;
   var lastViewedOrderForExport  = null;
 
@@ -744,6 +745,19 @@
       note     : document.getElementById('confirmNote').value,
       items    : items
     };
+    var signature=JSON.stringify(payload);
+    pendingOrderRequest=pendingOrderRequest||syyLocalGet('request','purchase-order');
+    if(pendingOrderRequest&&pendingOrderRequest.signature!==signature){
+      swyConfirm({title:'ยังไม่ทราบผลใบสั่งซื้อก่อนหน้า',html:'ตรวจทะเบียนสั่งซื้อก่อนยืนยันว่าเป็นรายการใหม่ หากต้องการลองส่งรายการเดิม ให้กลับไปใช้รายการ วันที่ และหมายเหตุเดิม',confirmText:'ตรวจแล้ว เริ่มรายการใหม่',cancelText:'กลับไปตรวจสอบ'}).then(function(ok){
+        if(ok){pendingOrderRequest=null;syyLocalRemove('request','purchase-order');submitCreateOrder();}
+      });return;
+    }
+    if(!pendingOrderRequest){
+      var requestId=typeof crypto.randomUUID==='function'?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint8Array(16)),function(value){return value.toString(16).padStart(2,'0');}).join('');
+      pendingOrderRequest={id:requestId,signature:signature};
+    }
+    syyLocalSet('request','purchase-order',pendingOrderRequest);
+    payload.requestId=pendingOrderRequest.id;
 
     var btn = document.getElementById('btnConfirmSave');
     var alertEl = document.getElementById('confirmAlert');
@@ -753,7 +767,13 @@
     callApi('savePurchaseOrder', [payload], function(res) {
         alertEl.style.display = 'block';
         if (res.success) {
+          pendingOrderRequest=null;syyLocalRemove('request','purchase-order');
           syyDraftClean('orders');syyModalBaselines.confirmModal=JSON.stringify(syyReadFields('#confirmModal'));
+          if(res.replayed&&!res.po){
+            lastCreatedOrderForExport=null;btn.style.display='none';
+            document.getElementById('btnConfirmClose').textContent='ปิด';
+            alertEl.className='modal-alert error';alertEl.textContent=res.refreshWarning||'เลขใบสั่งซื้อเดิม '+res.id+' กรุณาตรวจทะเบียน';return;
+          }
           alertEl.className = 'modal-alert success';
           alertEl.innerText = 'บันทึกใบสั่งซื้อเรียบร้อย (' + res.id + ') — ต้องการ Export Excel เพื่อส่งให้ผู้จัดจำหน่ายไหม?';
 
@@ -775,6 +795,9 @@
 
           upsertPurchaseOrder(Object.assign({},res.po||lastCreatedOrderForExport,{vendorName:g.vendorName,vendorContact:g.vendorContact,vendorPhone:g.vendorPhone}));
         } else {
+          if(!res.uncertain&&!res.requestConflict){
+            pendingOrderRequest=null;syyLocalRemove('request','purchase-order');
+          }
           btn.disabled = false; btn.innerText = '💾 บันทึกใบสั่งซื้อ';
           alertEl.className = 'modal-alert error';
           alertEl.innerText = '' + res.message;
@@ -783,7 +806,7 @@
         btn.disabled = false; btn.innerText = '💾 บันทึกใบสั่งซื้อ';
         alertEl.style.display = 'block';
         alertEl.className = 'modal-alert error';
-        alertEl.innerText = 'Error: ' + syyErrorMessage(err);
+        alertEl.innerText = 'ยังไม่ทราบผลการบันทึก กดบันทึกอีกครั้งเพื่อตรวจรายการเดิม';
       });
   }
 

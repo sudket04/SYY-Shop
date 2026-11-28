@@ -78,6 +78,25 @@ test('No binary images are needed to restore all data plus nested fields into em
   const count=s.commits.length;assert.equal(s.c.restoreFromBackup_(delta.fileId,'all',opts).success,false);assert.equal(s.commits.length,count);assert.deepEqual(plain([...s.docs].filter(([key])=>!key.startsWith('staging-shop::'))),before);
 });
 
+test('Folder restore resumes a failed or unacknowledged batch without replaying confirmed writes',()=>{
+  for(const lostReply of [false,true]){
+    const s=fresh();for(let i=0;i<451;i++)s.put('RecoveryFixture/D'+String(i).padStart(3,'0'),{Value:i});
+    const full=run(s),fetch=s.c.UrlFetchApp.fetch;
+    s.c.PROJECT_ID='staging-shop';let attempts=0;
+    s.c.UrlFetchApp.fetch=(url,options)=>{
+      if(url.endsWith('documents:commit')&&++attempts===2){if(lostReply)fetch(url,options);return reply(503,{});}
+      return fetch(url,options);
+    };
+    const opts={sourceProjectId:'syy-shop',targetProjectId:'staging-shop',confirmRestore:true,confirmStagingScript:true};
+    assert.equal(s.c.restoreFromBackup_(full.fileId,'all',opts).success,false);
+    assert.equal(s.c.restoreFromBackup_(full.fileId,'RecoveryFixture',opts).success,false);
+    const result=s.c.restoreFromBackup_(full.fileId,'all',opts);
+    assert.equal(result.success,true,JSON.stringify(result.errors));assert.equal(result.restored.RecoveryFixture.restored,451);
+    assert.equal(attempts,lostReply?2:3);assert.equal(s.props.SYY_BACKUP_RESTORE_V3,undefined);
+    assert.equal(s.value('staging-shop::RecoveryFixture/D450','Value'),450);
+  }
+});
+
 test('Tampered part data and forged deleted paths fail validation before staging writes',()=>{
   const s=fresh();s.seed();const full=run(s),m=materialize(s,full).manifest,file=s.files.get(m.parts[0].id);file.blob={getBytes:()=>[1],getDataAsString:()=> '{}'};
   const res=s.c.restoreFromBackup_(full.fileId,'all',{sourceProjectId:'syy-shop',targetProjectId:'staging-shop',confirmRestore:true,confirmStagingScript:true});assert.equal(res.success,false);assert.equal(s.commits.length,0);

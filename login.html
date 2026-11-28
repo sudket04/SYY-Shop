@@ -128,7 +128,10 @@
     </div>
 
     <!-- ═══ VIEW 1: กรอก username/password ═══ -->
-    <div class="view" id="viewOpening" role="status">กำลังเปิดระบบร้านค้า…</div>
+    <div class="view" id="viewOpening">
+      <p id="openingStatus" role="status">กำลังเปิดระบบร้านค้า…</p>
+      <button type="button" id="openingRetry" class="btn-login" hidden>ลองเปิดระบบอีกครั้ง</button>
+    </div>
     <div class="view active" id="viewLogin">
       <div id="loginAlert" class="alert"></div>
       <form id="loginForm" onsubmit="doLogin(event)">
@@ -220,6 +223,7 @@
   var pendingUsername  = "";
   var pendingPassword  = "";
   var pendingTempToken = "";
+  var openingGeneration = 0;
 
   // Successful authentication can enter the application immediately.
   function showLoginSuccessThenRedirect(token){redirectToHome(token);}
@@ -243,12 +247,20 @@
 
   function redirectToHome(token){
     showView('viewOpening');
+    var generation=++openingGeneration, settled=false;
+    var status=document.getElementById('openingStatus'), retry=document.getElementById('openingRetry');
+    status.textContent='กำลังเปิดระบบร้านค้า…';retry.hidden=true;
+    retry.onclick=function(){redirectToHome(token);};
     document.querySelectorAll('input[autocomplete="current-password"], input[autocomplete="new-password"], #inpOtp').forEach(function(input){input.value='';});
     pendingPassword='';pendingTempToken='';
+    var timer=setTimeout(openingFailed,15000);
+    function finish(){if(settled||generation!==openingGeneration)return false;settled=true;clearTimeout(timer);return true;}
     google.script.run.withSuccessHandler(function(html){
+      if(settled||generation!==openingGeneration)return;
       if(typeof html!=='string'){openingFailed(html);return;}
       var app=new DOMParser().parseFromString(html,'text/html');
       if(!app.getElementById('homeScreen')){openingFailed();return;}
+      if(!finish())return;
 
       // Keep the HtmlService window and its RPC bridge alive when installing index.
       document.head.replaceChildren(...app.head.childNodes);
@@ -267,10 +279,14 @@
     }).withFailureHandler(openingFailed).apiGateway(token,'getHomeScreen',[],navigator.userAgent);
 
     function openingFailed(result){
+      if(!finish())return;
+      if(!(result&&result.__authError)){
+        status.textContent='ยังเปิดระบบร้านค้าไม่สำเร็จ กรุณาลองอีกครั้ง';retry.hidden=false;return;
+      }
       showView('viewLogin');
       var alert=document.getElementById('loginAlert');
       alert.className='alert error show';
-      alert.textContent=result&&result.__authError?'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่':'เปิดระบบร้านค้าไม่สำเร็จ กรุณาเข้าสู่ระบบอีกครั้ง';
+      alert.textContent='เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่';
     }
   }
 
@@ -469,9 +485,14 @@ if (res.success) { showLoginSuccessThenRedirect(res.token); return; }
         btn.innerText = 'ตั้งรหัสผ่านใหม่และเข้าสู่ระบบ';
 
         if (res.success) {
-          alertEl.className = 'alert success show';
-          alertEl.innerText = res.message;
-          window.top.location.href = WEB_APP_URL + '?page=login';
+          document.getElementById('resetFromEmailForm').reset();
+          RESET_TOKEN='';RESET_MODE='';
+          try { if(google.script.history)google.script.history.replace({}, {page:'login'}, ''); } catch(ignored) {}
+          showView('viewLogin');
+          var loginAlert=document.getElementById('loginAlert');
+          loginAlert.className='alert success show';
+          loginAlert.textContent='ตั้งรหัสผ่านสำเร็จ กรุณาเข้าสู่ระบบด้วยรหัสผ่านใหม่';
+          document.getElementById('inpUsername').focus();
           return;
         }
         alertEl.className = 'alert error show';
