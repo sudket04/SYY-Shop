@@ -88,7 +88,6 @@
     }
 
     .record-count { font-size: 12px; color: #64748b; font-weight: 600; }
-    .record-count .sk { display:inline-block; width:56px; margin-inline-start:8px; }
 
     .table-container { 
       max-height: 65vh; 
@@ -769,12 +768,9 @@ function loadTable(afterMutation) {
   var generation=usersGeneration;
   usersLoading=true;
   var tbody = document.getElementById('userBody');
-  if(!usersLoaded)tbody.innerHTML = Array.from({length:5},function(){return '<tr>'+Array.from({length:7},function(){return '<td><span class="sk" aria-hidden="true"></span></td>';}).join('')+'</tr>';}).join('');
+  if(!usersLoaded)tbody.innerHTML=skeletonRows(tbody,5);
   var count=document.getElementById('recordCount');
   count.textContent='กำลังโหลด...';
-  if(usersLoaded){
-    var skeleton=document.createElement('span');skeleton.className='sk';skeleton.setAttribute('aria-hidden','true');count.appendChild(skeleton);
-  }
 
   readUsers(function(data) {
     if(generation!==usersGeneration)return;

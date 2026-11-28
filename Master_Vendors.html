@@ -200,7 +200,6 @@
 
   syyOnReady(function(){
     initDensity();
-    document.getElementById('tbodyMain').innerHTML = skeletonRows(10,5);
     renderHead();
     loadTable();
     populateProvinceDropdown('f');
@@ -218,7 +217,6 @@
   function loadTable(){
     var revision=syyDataStarted();
     document.getElementById('recordCount').innerText='กำลังโหลด';
-    if(!masterDataLoaded)document.getElementById('tbodyMain').innerHTML = skeletonRows(10,5);
     callApi(API.list, [], function(data){
       if(revision!==syyDataRevision()){syyDataFailed();renderRows();return;}
       syyDataLoaded();masterDataLoaded=true;

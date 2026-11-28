@@ -686,7 +686,7 @@ function loadAll(yearParam, onDone, onError, forceFull) {
   if(syyReadFresh)forceFull=true;
   if(documentPager)documentPager.beginRefresh();
   var tbody = document.getElementById('taxBody');
-  if(!taxInvoiceBootstrapped)tbody.innerHTML = skeletonRows(9,5);
+  if(!taxInvoiceBootstrapped){renderTaxHeader();syyTableCards(tbody);}
   document.getElementById('recordCount').innerText = 'กำลังโหลด';
   document.getElementById('pageYearLoadingBadge').style.display = 'inline';
 
@@ -737,11 +737,13 @@ function loadAll(yearParam, onDone, onError, forceFull) {
       if(requestGeneration!==invoiceLoadGeneration)return;
       syyDataFailed();if(documentPager)documentPager.cancel();
       btnDone(refreshButton);
-      tbody.innerHTML = emptyStateHtml(9,{icon:'⚠️',title:'โหลดข้อมูลไม่สำเร็จ',sub:syyErrorMessage(err),
-        actions:[{label:'ลองอีกครั้ง',primary:true,onclick:'loadAll()'}]});
-      document.getElementById('recordCount').innerText = 'ผิดพลาด';
       document.getElementById('pageYearLoadingBadge').style.display = 'none';
       if(taxInvoiceBootstrapped){populatePageYearDropdown();renderRows();toast('โหลดปีที่เลือกไม่สำเร็จ ยังคงข้อมูลเดิม','err');}
+      else{
+        tbody.innerHTML = emptyStateHtml(9,{icon:'⚠️',title:'โหลดข้อมูลไม่สำเร็จ',sub:syyErrorMessage(err),
+          actions:[{label:'ลองอีกครั้ง',primary:true,onclick:'loadAll()'}]});
+        document.getElementById('recordCount').innerText = 'ผิดพลาด';
+      }
       if (typeof onError === 'function') onError(err);
   }
 }
@@ -929,8 +931,7 @@ function submitQuickAddCustomer() {
 }
 
 /* ═══ ตาราง ═══ */
-function renderRows() {
-  if(documentPager)documentPager.render();
+function renderTaxHeader() {
   var thead = document.getElementById('taxThead');
   var headerHtml =
     '<tr>' +
@@ -946,6 +947,10 @@ function renderRows() {
     '</tr>';
 
   syySetMarkup(thead,headerHtml);
+}
+function renderRows() {
+  if(documentPager)documentPager.render();
+  renderTaxHeader();
   var rows = XLF.apply('tax', invoicesCache, [
     { col: 'invoiceNo' }, { col: 'invoiceDate' }, { col: 'buyerName' }, { col: 'buyerTaxId' },
     { col: 'subtotal', type: 'number' }, { col: 'vatAmount', type: 'number' }, { col: 'grandTotal', type: 'number' }

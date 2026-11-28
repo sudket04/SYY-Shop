@@ -312,7 +312,7 @@ function loadProfile(afterMutation) {
   profileLoading=true;
   var readVersion=profileReadVersion;
   var retry=document.getElementById('profileRetry');retry.hidden=true;
-  var stopProfile=syyStartLoading(document.querySelector('#panelProfile .card')),stopSecurity=syyStartLoading(document.getElementById('totpStatusBox'));
+  var stopProfile=syyStartLoading(document.querySelector('#panelProfile .card'),{kind:'profile',rows:1}),stopSecurity=syyStartLoading(document.getElementById('totpStatusBox'),{kind:'rankings',rows:1});
   syyCallApiRaw('authGetMyProfile',[],function(res){
     if(readVersion!==profileReadVersion){finish();return;}
     if(!res||res.success!==true){failed({message:'ข้อมูลโปรไฟล์ไม่ถูกต้อง'});return;}
@@ -459,7 +459,7 @@ function finishLogout() {
 function openTotpSetupModal() {
   document.getElementById('totpSetupAlert').className = 'alert';
   document.getElementById('inpTotpConfirm').value = '';
-  document.getElementById('qrCanvasHolder').innerHTML = '<div style="padding:40px; color:#94a3b8; font-size:13px;">⏳ กำลังสร้างรหัส...</div>';
+  document.getElementById('qrCanvasHolder').innerHTML = '<div class="sk" style="width:180px;height:180px;margin:auto" role="status" aria-label="กำลังสร้างรหัส QR"></div>';
   openModal('totpSetupModal');
 
   callApi('authStartTotpSetup', AUTH_TOKEN)
@@ -481,20 +481,19 @@ var qrRenderIntent=0;
 function renderQrCode(otpauthUri) {
   var intent=++qrRenderIntent;
   var holder = document.getElementById('qrCanvasHolder');
-  holder.innerHTML = '';
   // Load the QR library only when requested; a CDN outage keeps the text secret available.
   //   ให้ fallback แสดงแค่ secret text ให้พิมพ์เอง (มีอยู่แล้วด้านล่าง ไม่ต้องพึ่ง QR อย่างเดียว)
   if (typeof QRCode === 'undefined') {
-    holder.innerHTML = skeletonBlock('detail',2);
     syyLoadLibrary('qrcode').then(function(){if(intent===qrRenderIntent&&holder.isConnected)renderQrCode(otpauthUri);}).catch(function(){if(intent===qrRenderIntent&&holder.isConnected)holder.innerHTML='<div style="color:#64748b;padding:10px">ไม่สามารถโหลดตัวสร้าง QR ได้ กรุณาใช้รหัสด้านล่างพิมพ์เองในแอป</div>';});
     return;
   }
   QRCode.toCanvas(otpauthUri, { width: 180, margin: 1 }, function (err, canvas) {
+    if(intent!==qrRenderIntent)return;
     if (err) {
       holder.innerHTML = '<div style="color:#94a3b8; font-size:12.5px;">สร้าง QR ไม่สำเร็จ ใช้รหัสด้านล่างแทน</div>';
       return;
     }
-    holder.appendChild(canvas);
+    holder.replaceChildren(canvas);
   });
 }
 
@@ -598,7 +597,7 @@ function loadActivityLog() {
   if(activityLogLoading)return;
   activityLogLoading=true;
   var tbody = document.getElementById('logTableBody');
-  tbody.innerHTML = skeletonRows(6,5);
+  tbody.innerHTML = skeletonRows(tbody,5);
 
   syyCallApiRaw('getActivityLog',[200],function (data) {
       activityLogLoading=false;

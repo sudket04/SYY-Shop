@@ -265,6 +265,7 @@ async function main(){
       apiHold='getDashboardBootstrap';dashLoad();
     });
     await p.waitForFunction(()=>DASH.catalogPreview===true&&apiPending.length>0);
+    assert.equal(await p.locator('#dashHealthBody [data-syy-skeleton],#dashHealthCard .syy-loading-overlay').count(),0);
     assert.match(await p.locator('#lastUpdated').innerText(),/สินค้า.*พร้อมแล้ว/);
     assert.match(await p.locator('#dashHealthBody').innerText(),/Test Part/);assert.match(await p.locator('#dashHealthBody').innerText(),/กำลังโหลดประวัติ/);
     assert.equal(await p.evaluate(()=>DASH.loaded),false);assert.equal(await p.locator('#dashHealthBody button').first().isEnabled(),true);
@@ -1606,7 +1607,7 @@ async function main(){
   });
   await check('lazy menu frames show loading, allow explicit retry after timeout and reject the previous frame channel',async()=>{
     const p=await pageFor('index.html');const held=[];await p.route('**/*page=brands*',route=>{held.push(route);});await p.clock.install();await p.locator('#menu-brands').click();await p.waitForFunction(()=>document.getElementById('iframe-brands').syyStatus&&!document.getElementById('iframe-brands').syyStatus.hidden);
-    assert.match(await p.locator('#brandsForm .syy-frame-status').innerText(),/กำลังเปิดหน้า แบรนด์สินค้า/);assert.equal(await p.locator('#brandsForm .syy-frame-status button').isVisible(),false);const oldChannel=await p.locator('#iframe-brands').getAttribute('data-channel');
+    assert.match(await p.locator('#brandsForm .syy-frame-status').innerText(),/กำลังเปิดหน้า แบรนด์สินค้า/);assert.equal(await p.locator('#brandsForm .syy-frame-status button').isVisible(),false);assert.equal(await p.locator('#brandsForm .syy-frame-status .sk').count(),0);const oldChannel=await p.locator('#iframe-brands').getAttribute('data-channel');
     await p.clock.fastForward(10001);const direct=p.locator('#brandsForm .syy-frame-status a');assert.equal(await direct.isVisible(),true);const directUrl=new URL(await direct.getAttribute('href'));assert.equal(directUrl.searchParams.get('page'),'brands');assert.equal(directUrl.searchParams.get('token'),'test-token');assert.equal(directUrl.searchParams.has('channel'),false);assert.equal(directUrl.searchParams.has('parentOrigin'),false);assert.equal(await direct.getAttribute('target'),'_blank');assert.match(await direct.getAttribute('rel'),/noopener/);
     await p.clock.fastForward(21000);assert.match(await p.locator('#brandsForm .syy-frame-status').innerText(),/ยังเปิดหน้าไม่สำเร็จ/);assert.equal(held.length,1,'timeout must not start automatic requests');
     await p.locator('#brandsForm .syy-frame-status button').click();const newChannel=await p.locator('#iframe-brands').getAttribute('data-channel');assert.notEqual(newChannel,oldChannel);await p.waitForFunction(()=>document.getElementById('iframe-brands').dataset.ready==='false');
@@ -1627,7 +1628,8 @@ async function main(){
     }));
     await p.goto('http://127.0.0.1:'+port+'/?file=Master_Products.html');await p.waitForFunction(()=>apiPending.length===1);
     assert.equal(await p.evaluate(()=>apiCalls[0].args[0].compact),true);
-    await p.locator('#tableSearchInput').fill('Newest');assert(await p.locator('#productBody .sk').count()>0);
+    await p.locator('#tableSearchInput').fill('Newest');assert(await p.locator('.syy-loading-table .sk').count()>0);
+    assert.equal(await p.locator('#productBody .sk').count(),0);
     await p.evaluate(()=>apiPending.shift()());await p.waitForFunction(()=>document.getElementById('productBody').textContent.includes('Newest search result'));
     assert.doesNotMatch(await p.locator('#productBody').innerText(),/Old initial/);
     assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getAllProducts').length),1);
@@ -1706,6 +1708,7 @@ async function main(){
   });
   await check('Sales detail handles network retry, coalesces double opens and ignores late responses after close',async()=>{
     const p=await pageFor('index.html');await p.evaluate(()=>{fixtureMovements=[{id:'SI-a-1',docNo:'SI-a',billNo:'SI-20261019-0002',qty:1,type:'OUT',productName:'Delayed bill',timestamp:new Date().toISOString()}];apiHold='getStockMovementDetail';dashOpenBill('SI-a');dashOpenBill('SI-a');});
+    await p.locator('#dashBillBody tbody tr[data-syy-skeleton]').first().waitFor();assert.equal(await p.locator('#dashBillBody tbody tr[data-syy-skeleton]').first().locator('td').count(),await p.locator('#dashBillBody thead th').count());assert.equal(await p.locator('#dashBillBody .syy-loading-overlay').count(),0);
     assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getStockMovementDetail').length),1);await p.evaluate(()=>{dashCloseBill();apiPending.shift()();});await p.waitForTimeout(30);assert.equal(await p.locator('#dashBillModal.active').count(),0);
     await p.evaluate(()=>{apiFailure='getStockMovementDetail';dashOpenBill('SI-a');apiPending.shift()();});await p.getByRole('button',{name:'ลองอีกครั้ง',exact:true}).waitFor();
     await p.evaluate(()=>{apiHold='';apiFailure='';});await p.getByRole('button',{name:'ลองอีกครั้ง',exact:true}).click();await p.waitForFunction(()=>document.getElementById('dashBillBody').textContent.includes('Delayed bill'));assert.equal(await p.evaluate(()=>apiCalls.some(x=>/^(save|issue|commit)/.test(x.fn))),false);assert.deepEqual(p.errors,[]);await p.close();
@@ -1916,11 +1919,32 @@ async function main(){
     await users.evaluate(()=>{const prior=respond;respond=(fn,args)=>fn==='getAllUsers'?[{id:'U1',username:'retained-user',role:'admin',status:'Active'}]:prior(fn,args);loadTable();});
     await users.getByText('retained-user',{exact:true}).waitFor();
     await users.evaluate(()=>{apiHold='getAllUsers';loadTable();});
-    await users.locator('#recordCount .sk').waitFor();
+    await users.getByText('กำลังโหลด...', {exact:true}).waitFor();
     assert(await users.getByText('retained-user',{exact:true}).isVisible());
     await users.evaluate(()=>{apiHold='';apiPending.shift()();});
-    await users.locator('#recordCount .sk').waitFor({state:'detached'});
+    await users.waitForFunction(()=>!usersLoading);
     assert.deepEqual(users.errors,[]);await users.close();
+  });
+  await check('Loading UX skeleton matches actual desktop columns and mobile document cards',async()=>{
+    const product=await pageFor('Master_Products.html');
+    const widths=await product.evaluate(()=>{
+      const body=document.getElementById('productBody'),stop=syyStartLoading(body);
+      const real=Array.from(document.querySelector('#productTable thead tr').cells,c=>c.getBoundingClientRect().width);
+      const loading=Array.from(document.querySelector('.syy-loading-table tbody tr').cells,c=>c.getBoundingClientRect().width);
+      stop();return {real,loading};
+    });
+    assert.equal(widths.real.length,widths.loading.length);
+    widths.real.forEach((width,i)=>assert(Math.abs(width-widths.loading[i])<3, JSON.stringify(widths)));
+    await product.close();
+    const invoice=await pageFor('Master_Tax_Invoice.html');
+    await invoice.setViewportSize({width:390,height:900});
+    const card=await invoice.evaluate(()=>{
+      const body=document.getElementById('taxBody'),stop=syyStartLoading(body),loading=document.querySelector('.syy-loading-table'),cells=loading.tBodies[0].rows[0].cells;
+      const result={view:getComputedStyle(cells[0]).display,columns:cells.length,head:body.closest('table').tHead.rows[0].cells.length,one:document.querySelectorAll('.syy-loading-overlay').length};
+      stop();return result;
+    });
+    assert.equal(card.one,1);assert.equal(card.view,'grid');assert.equal(card.columns,card.head);
+    assert.deepEqual(invoice.errors,[]);await invoice.close();
   });
   await check('Loading UX overlapping reads retain one skeleton, preserve existing DOM and do not issue a request',async()=>{
     const p=await pageFor('Master_Products.html');const result=await p.evaluate(async()=>{const before=apiCalls.length,body=document.getElementById('productBody'),row=body.firstElementChild,stopA=syyStartLoading(body),stopB=syyStartLoading(body);stopA();const retained=document.querySelectorAll('.syy-loading-overlay').length===1&&row.inert===false&&body.inert;stopB();const restored=body.firstElementChild===row&&!body.inert;const box=document.createElement('div');document.body.appendChild(box);const finish=syyStartLoading(box);box.innerHTML='<button>cached</button>';await new Promise(resolve=>setTimeout(resolve,0));const survived=!!box.querySelector('.syy-loading-overlay');finish();const enabled=!box.querySelector('button').inert;box.remove();return {retained,restored,survived,enabled,reads:apiCalls.length-before};});assert.deepEqual(result,{retained:true,restored:true,survived:true,enabled:true,reads:0});assert.deepEqual(p.errors,[]);await p.close();

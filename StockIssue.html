@@ -1180,7 +1180,7 @@
     next.disabled=mvPage.busy||(!hasCachedPage&&mvPage.complete);
     var visible=groups.slice((mvViewPage-1)*mvViewSize,mvViewPage*mvViewSize),tbody=document.getElementById('mvBody');
     if(!visible.length){
-      tbody.innerHTML=mvPage.busy&&!movements.length?skeletonRows(6,6):emptyStateHtml(6,{
+      tbody.innerHTML=emptyStateHtml(6,{
         title:mvPage.error?'โหลดประวัติยังไม่ครบ':mvPage.complete?'ไม่พบรายการที่ตรงกับตัวกรอง':'ยังไม่พบในข้อมูลที่โหลด',
         sub:mvPage.error||'ค้นหาในประวัติล่าสุดสูงสุด '+MV_LIMIT.toLocaleString('th-TH')+' รายการเคลื่อนไหว'
       });
@@ -1230,7 +1230,7 @@
   function retryMovementDetail(){if(movementDetailDocNo)requestMovementDetail(movementDetailDocNo);}
   function requestMovementDetail(docNo){
     if(movementDetailCache[docNo]){renderMovementDetail(movementDetailCache[docNo]);return;}
-    document.getElementById('movementDetailBody').innerHTML='<div class="empty-state">⏳ กำลังโหลดรายละเอียด <b>'+esc(docNo)+'</b></div>';
+    document.getElementById('movementDetailBody').innerHTML=syyMovementDetailSkeleton();
     if(movementDetailPending[docNo])return;
     movementDetailPending[docNo]=true;
     var generation=movementDetailGeneration;
