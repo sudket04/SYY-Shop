@@ -598,7 +598,10 @@ async function main(){
     }
   });
   await check('Quotation input keeps DOM, focus and decimal typing; totals/profit and master price',async()=>{
-    const p=await pageFor('Quotation.html');await p.evaluate(()=>addToBasket('P1'));
+    const p=await pageFor('Quotation.html');
+    assert(await p.locator('#panelList').isVisible());assert.equal(await p.locator('#quoteModal').isVisible(),false);
+    assert.equal(await p.evaluate(()=>apiCalls.find(x=>x.fn==='getQuotationPageData').args[0]),'all');
+    await p.getByRole('button',{name:'+ เพิ่มใบเสนอราคา',exact:true}).click();await p.evaluate(()=>addToBasket('P1'));
     const price=p.locator('#itemBasket .price-input');await price.focus();await price.press('Control+A');
     await p.evaluate(()=>window.originalPriceInput=document.querySelector('.price-input'));
     await price.pressSequentially('150.25');
@@ -611,7 +614,7 @@ async function main(){
     await p.screenshot({path:path.join(output,'quotation-desktop.png')});assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Quotation quick customer add/cancel preserves draft, uses single save and selects returned customer',async()=>{
-    const p=await pageFor('Quotation.html');await p.evaluate(()=>{addToBasket('P1');document.getElementById('inpNote').value='Draft note';openQuickAddCustomer();});
+    const p=await pageFor('Quotation.html');await p.locator('#btnAddQuote').click();await p.evaluate(()=>{addToBasket('P1');document.getElementById('inpNote').value='Draft note';openQuickAddCustomer();});
     await p.locator('#qcName').fill('Quick Buyer');await p.locator('#qcAddress').fill('Quick address');
     await p.evaluate(()=>apiHold='saveCustomer');await p.locator('#qcBtnSave').click();
     await p.evaluate(()=>submitQuickAddCustomer({preventDefault(){}}));
@@ -619,18 +622,18 @@ async function main(){
     await p.evaluate(()=>{apiHold='';apiPending.shift()();});
     assert.equal(await p.locator('#selCustomer').inputValue(),'C2');assert.equal(await p.locator('#inpNote').inputValue(),'Draft note');
     assert.equal(await p.evaluate(()=>basket.length),1);assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getCustomersFull').length),0);
-    await p.evaluate(()=>{openQuickAddCustomer();closeQuickAddCustomer();});assert.equal(await p.evaluate(()=>basket[0].unitPrice),200);
+    await p.evaluate(()=>{openQuickAddCustomer();closeQuickAddCustomer();});assert.equal(await p.evaluate(()=>basket[0].unitPrice),200);assert(await p.locator('#quoteModal').isVisible());
     assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Quotation validation stops empty price and zero quantity before write',async()=>{
-    const p=await pageFor('Quotation.html');await p.evaluate(()=>{addToBasket('P1');document.getElementById('selCustomer').value='C1';});
+    const p=await pageFor('Quotation.html');await p.locator('#btnAddQuote').click();await p.evaluate(()=>{addToBasket('P1');document.getElementById('selCustomer').value='C1';});
     await p.locator('.price-input').fill('');await p.evaluate(()=>saveQuotationNow());
     await p.locator('.price-input').fill('100');await p.locator('.quote-qty').fill('0');await p.evaluate(()=>saveQuotationNow());
     assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='saveQuotation').length),0);assert.equal(await p.evaluate(()=>alerts.length),2);await p.close();
   });
-  await check('Quotation saved price and historical/deleted customer survive loading and preview',async()=>{
-    const p=await pageFor('Quotation.html');await p.evaluate(()=>{quotations=[{id:'QT1',quoteNo:'QT 1',customerId:'DELETED',customerName:'Historical Buyer',customerAddress:'Historical Address',customerTaxId:'1234567890123',quoteDate:'2026-10-11',status:'ร่าง',items:[{productCode:'P1',productName:'Part',qty:2,unitPrice:125,costPrice:100}]}];loadQuotationIntoBuild('QT1');switchTab('doc');});
-    assert.equal(await p.evaluate(()=>basket[0].unitPrice),125);assert.match(await p.locator('#printArea').innerText(),/Historical Buyer/);
+  await check('Quotation edit and direct print preserve saved price and historical customer',async()=>{
+    const p=await pageFor('Quotation.html');await p.evaluate(()=>{quotations=[{id:'QT1',quoteNo:'QT 1',customerId:'DELETED',customerName:'Historical Buyer',customerAddress:'Historical Address',customerTaxId:'1234567890123',quoteDate:'2026-10-11',status:'ร่าง',items:[{productCode:'P1',productName:'Part',qty:2,unitPrice:125,costPrice:100}]}];window.print=()=>{};loadQuotationIntoBuild('QT1');});
+    assert.equal(await p.locator('.price-input').inputValue(),'125');await p.evaluate(()=>{setPrice('P1',250);printQuotation('QT1');});assert.equal(await p.locator('#printArea').isVisible(),false);assert.match(await p.locator('#printArea').textContent(),/Historical Buyer/);assert.match(await p.locator('#printArea').textContent(),/125\.00/);assert.equal(await p.evaluate(()=>basket[0].unitPrice),250);
     assert.match(await p.locator('#printArea').innerText(),/Historical Address/);assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Invoice saves across years, refreshes list only and saved preview; prevents double submit',async()=>{
@@ -658,9 +661,9 @@ async function main(){
     const p=await pageFor('Master_Tax_Invoice.html');await p.evaluate(()=>{window.respond=()=>({success:false,message:'mock server failure'});loadAll(2569,null,()=>window.loadFailed=true);});await p.waitForTimeout(30);
     assert.equal(await p.evaluate(()=>window.loadFailed),true);assert.equal(await p.evaluate(()=>invoicesCache.length),1);assert.deepEqual(p.errors,[]);await p.close();
   });
-  await check('Quotation save across years and refresh failure preserves saved preview without duplicate write',async()=>{
+  await check('Quotation save across years closes the editor without preview or duplicate write',async()=>{
     const p=await pageFor('Quotation.html');await p.evaluate(()=>{
-      addToBasket('P1');document.getElementById('selCustomer').value='C1';document.getElementById('inpQuoteDate').value='2025-10-11';
+      currentPageYear=2569;newQuotation();addToBasket('P1');document.getElementById('selCustomer').value='C1';document.getElementById('inpQuoteDate').value='2025-10-11';
       const original=window.respond;window.respond=function(fn,args){
         if(fn==='saveQuotation')return {success:true,id:'QT2',quotation:{id:'QT2',quoteNo:'QT saved',customerId:'C1',customerName:'Snapshot Buyer',customerAddress:'Snapshot Address',quoteDate:args[0].quoteDate,status:'ร่าง',items:args[0].items}};
         if(fn==='getQuotationListData')return {success:false,message:'failed list'};
@@ -669,7 +672,7 @@ async function main(){
     });
     assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='saveQuotation').length),1);
     await p.evaluate(()=>{apiHold='';apiPending.shift()();});await p.waitForTimeout(40);
-    assert.match(await p.locator('#printArea').innerText(),/QT saved/);assert.match(await p.locator('#printArea').innerText(),/Snapshot Buyer/);
+    assert.equal(await p.locator('#quoteModal').isVisible(),false);assert.equal(await p.locator('#printArea').textContent(),'');assert(await p.locator('#panelList').isVisible());
     assert.equal(await p.evaluate(()=>apiCalls.find(x=>x.fn==='getQuotationListData').args[0]),2568);
     assert.match(await p.locator('#toastWrap').innerText(),/บันทึกแล้ว แต่โหลดปีใหม่ไม่สำเร็จ/);assert.deepEqual(p.errors,[]);await p.close();
   });
@@ -759,7 +762,11 @@ async function main(){
     assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Mobile quotation price and quick customer modal remain usable',async()=>{
-    const p=await pageFor('Quotation.html');await p.setViewportSize({width:390,height:844});await p.evaluate(()=>{addToBasket('P1');openQuickAddCustomer();});
+    const p=await pageFor('Quotation.html');await p.setViewportSize({width:390,height:844});await p.locator('#btnAddQuote').click();await p.evaluate(()=>addToBasket('P1'));
+    assert((await p.locator('#quoteModal .modal-box').boundingBox()).width<=390);
+    await p.keyboard.press('F2');assert.equal(await p.evaluate(()=>document.activeElement.id),'searchInput');
+    await p.locator('.price-input').fill('107.50');assert.equal(await p.evaluate(()=>basket[0].unitPrice),107.5);
+    await p.evaluate(()=>openQuickAddCustomer());
     await p.locator('#qcName').fill('Mobile Buyer');const box=await p.locator('#quickCustomerModal .modal-box').boundingBox();assert(box.width<=390);
     await p.screenshot({path:path.join(output,'quotation-mobile-quick-add.png')});assert.deepEqual(p.errors,[]);await p.close();
   });
@@ -842,7 +849,7 @@ async function main(){
     assert.equal(await p.locator('#recordCount').count(),1);assert.equal(await p.locator('#recordCountToolbar').count(),1);assert.equal(await p.locator('#recordCount').innerText(),await p.locator('#recordCountToolbar').innerText());assert.match(await p.locator('#recordCountToolbar').innerText(),/1/);assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Thai calendar defaults and expiry preserve selected date in a UTC browser',async()=>{
-    const p=await pageFor('Quotation.html');assert.equal(await p.evaluate(()=>businessDate('2026-10-10T17:30:00Z')),'2026-10-11');assert.equal(await p.evaluate(()=>addCalendarDays('2026-10-11',15)),'2026-10-26');await p.evaluate(()=>{addToBasket('P1');document.getElementById('selCustomer').value='C1';document.getElementById('inpQuoteDate').value='2026-10-11';document.getElementById('selValidDays').value='15';renderDoc();});assert.match(await p.locator('#printArea').innerText(),/26 ต\.ค\. 2569/);assert.deepEqual(p.errors,[]);await p.close();
+    const p=await pageFor('Quotation.html');assert.equal(await p.evaluate(()=>businessDate('2026-10-10T17:30:00Z')),'2026-10-11');assert.equal(await p.evaluate(()=>addCalendarDays('2026-10-11',15)),'2026-10-26');await p.evaluate(()=>{window.print=()=>{};quotations=[{id:'DATE',quoteDate:'2026-10-11',validDays:15,items:[]}];printQuotation('DATE');});assert.match(await p.locator('#printArea').textContent(),/26 ต\.ค\. 2569/);assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Quote prefill preserves fractional quantity, zero price and provenance; cancel and missing products preserve basket',async()=>{
     const p=await pageFor('StockIssue.html');await p.evaluate(()=>applyPrefillBasket({items:[{productCode:'P1',qty:0.5,unitPrice:0}],quoteId:'Q1',refNo:'Q1',note:'note'}));assert.deepEqual(await p.evaluate(()=>[basket[0].qty,basket[0].unitPrice,pendingQuoteId]),[0.5,0,'Q1']);
@@ -946,7 +953,7 @@ async function main(){
   await check('Loading resilience: early quote input survives expiry while the initial server request is held',async()=>{
     const p=await context.newPage();await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{apiHold='getQuotationPageData';}));
     await p.goto('http://127.0.0.1:'+port+'/?file=Quotation.html');await p.waitForFunction(()=>apiPending.length>0);
-    await p.locator('#inpNote').fill('Discard this text');await p.evaluate(()=>syyDraftFlush());
+    await p.locator('#btnAddQuote').click();await p.locator('#inpNote').fill('Discard this text');await p.evaluate(()=>syyDraftFlush());
     await p.locator('#inpNote').fill('');await p.evaluate(()=>syyDraftFlush());
     assert.equal(await p.evaluate(()=>syyLocalGet('draft','quotation')),null);
     await p.locator('#inpNote').fill('Keep this early note');
@@ -960,12 +967,12 @@ async function main(){
     const quote='http://127.0.0.1:'+port+'/?file=Quotation.html',login='http://127.0.0.1:'+port+'/?file=login.html';
     const load=async()=>{await p.goto(quote);await p.waitForFunction(()=>apiPending.length>0);};
     const release=async()=>p.evaluate(()=>{delete window.Swal;apiHold='';apiPending.shift()();});
-    await load();await p.locator('#inpNote').fill('Older draft');
+    await load();await p.locator('#btnAddQuote').click();await p.locator('#inpNote').fill('Older draft');
     const keys=await p.evaluate(()=>{syyDraftFlush();return ['draft','draft-early'].map(kind=>syyStorageKey(kind,'quotation'));});
     const stored=()=>p.evaluate(keys=>keys.map(key=>JSON.parse(sessionStorage.getItem(key))?.value.fields.inpNote??null),keys);
     await load();await release();await p.getByRole('alertdialog',{name:'พบร่างที่ยังไม่บันทึก'}).waitFor();
     await p.goto(login);assert.deepEqual(await stored(),['Older draft',null]);
-    await load();await p.locator('#inpNote').fill('Newer draft');await p.evaluate(()=>syyDraftFlush());await release();
+    await load();await p.locator('#btnAddQuote').click();await p.locator('#inpNote').fill('Newer draft');await p.evaluate(()=>syyDraftFlush());await release();
     await p.getByRole('alertdialog',{name:'พบร่างสองฉบับ'}).waitFor();await p.goto(login);
     assert.deepEqual(await stored(),['Older draft','Newer draft']);
     await load();await release();await p.getByRole('alertdialog',{name:'พบร่างสองฉบับ'}).waitFor();
@@ -1004,7 +1011,7 @@ async function main(){
     const p=await context.newPage();p.errors=[];p.on('pageerror',error=>p.errors.push(error.message));
     await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{apiHold='getQuotationPageData';}));
     await p.goto('http://127.0.0.1:'+port+'/?file=Quotation.html');await p.waitForFunction(()=>apiPending.length>0);
-    await p.locator('#inpNote').fill('Unsaved through startup');
+    await p.locator('#btnAddQuote').click();await p.locator('#inpNote').fill('Unsaved through startup');
     await p.evaluate(()=>{apiHold='';apiPending.shift()();});await p.waitForFunction(()=>syyDrafts.quotation.ready);
     await p.evaluate(()=>syyShowSessionExpired());
     assert.equal(await p.evaluate(()=>syyLocalGet('draft','quotation')?.fields.inpNote),'Unsaved through startup');
@@ -1059,7 +1066,7 @@ async function main(){
     const invoice=await pageFor('Master_Tax_Invoice.html');await invoice.evaluate(()=>{documentPager.reset({hasMore:true,nextCursor:'next'});renderRows();});assert.match(await invoice.locator('#recordCount').innerText(),/โหลดแล้ว/);assert.doesNotMatch(await invoice.locator('#recordCount').innerText(),/ทั้งหมด/);await invoice.close();
   });
   await check('Accessible selects, toast announcements and invalid-field focus work with keyboard input',async()=>{
-    const p=await pageFor('Quotation.html');assert.equal(await p.locator('.syy-select-control:not([aria-label])').count(),0);
+    const p=await pageFor('Quotation.html');await p.locator('#btnAddQuote').click();assert.equal(await p.locator('.syy-select-control:not([aria-label])').count(),0);
     await p.evaluate(()=>toast('Done'));assert.equal(await p.locator('.toast').last().getAttribute('role'),'status');
     await p.evaluate(()=>saveQuotationNow());assert.equal(await p.evaluate(()=>document.activeElement.id),'selCustomer-control');
     assert.equal(await p.locator('#selCustomer').getAttribute('aria-invalid'),'true');
@@ -1117,7 +1124,7 @@ async function main(){
     assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Browser Back restores the active document frame and keeps its draft',async()=>{
-    const p=await pageFor('index.html');await p.evaluate(()=>switchPage('quotation'));const frame=p.frameLocator('#iframe-quotation');await frame.locator('#inpNote').fill('Back keeps draft');
+    const p=await pageFor('index.html');await p.evaluate(()=>switchPage('quotation'));const frame=p.frameLocator('#iframe-quotation');await frame.locator('#btnAddQuote').click();await frame.locator('#inpNote').fill('Back keeps draft');
     await p.evaluate(()=>switchPage('products'));await p.goBack();await p.waitForTimeout(40);
     assert.equal(await p.evaluate(()=>syyNavCurrent),'quotation');assert.equal(await frame.locator('#inpNote').inputValue(),'Back keeps draft');assert.deepEqual(p.errors,[]);await p.close();
   });
@@ -1256,10 +1263,11 @@ async function main(){
   await check('Saved quote print retains Thai customer branch, totals and all long-name rows across measured pages',async()=>{
     const p=await pageFor('Quotation.html');await p.evaluate(()=>{
       quotations=[{id:'Q-PRINT',quoteNo:'QT 40',status:'ร่าง',quoteDate:'2026-10-11',validUntil:'2026-10-26',validDays:15,customerId:'C1',customerName:'ผู้ซื้อจากเอกสาร',customerBranch:'สาขาเดิม',customerAddress:'ที่อยู่เดิม',discPct:0,subtotal:2000,discAmount:0,vat:140,grandTotal:2140,
-        items:Array.from({length:40},(_,i)=>({productCode:'P'+i,productName:'รายการ '+i+' '+('ชื่อภาษาไทยยาวมาก '.repeat(15)),qty:0.5,unitPrice:100,costPrice:50}))}];viewQuotation('Q-PRINT');
-    });assert((await p.locator('#printArea .a4-page').count())>4);assert.match(await p.locator('#printArea').innerText(),/สาขาเดิม/);assert.match(await p.locator('#printArea').innerText(),/2,140/);
+        items:Array.from({length:40},(_,i)=>({productCode:'P'+i,productName:'รายการ '+i+' '+('ชื่อภาษาไทยยาวมาก '.repeat(15)),qty:0.5,unitPrice:100,costPrice:50}))}];renderList();window.print=()=>{window.printInvoked=true;};
+    });await p.locator('#listBody .print').click();assert.equal(await p.evaluate(()=>printInvoked),true);assert.equal(await p.locator('#printArea').isVisible(),false);await p.emulateMedia({media:'print'});assert((await p.locator('#printArea .a4-page').count())>4);assert.match(await p.locator('#printArea').innerText(),/สาขาเดิม/);assert.match(await p.locator('#printArea').innerText(),/2,140/);
     assert.equal(await p.locator('#printArea tbody tr').count(),40);for(const page of await p.locator('#printArea .a4-page').all())assert((await page.evaluate(el=>el.scrollHeight))<=1130);
-    await p.addStyleTag({content:'.page-head,.page-header{visibility:hidden!important}'});await p.locator('#printArea .a4-page').first().screenshot({path:path.join(output,'quote-thai-print.png')});assert.deepEqual(p.errors,[]);await p.close();
+    const pages=await p.locator('#printArea .a4-page').count();
+    const pdf=await p.pdf({format:'A4',preferCSSPageSize:true});assert.equal((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length,pages);assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('10,000-row catalog preserves Viewer search, global facets, local pagination, export and retry',async()=>{
     const {setup,plain}=require('./support/services.cjs'),s=setup();

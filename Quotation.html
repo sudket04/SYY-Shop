@@ -11,7 +11,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <?!= include_('Styles'); ?>
   <style>
-  /* ─── เฉพาะหน้านี้: แท็บ, ตะกร้ารายการ, สรุปยอด, ใบพิมพ์ A4, ทะเบียน (ไม่ซ้ำหน้าอื่น) ─── */
+  /* ทะเบียนและฟอร์มใบเสนอราคา */
   .tab-bar{display:flex;gap:6px;margin-bottom:16px;border-bottom:2px solid var(--line);flex-wrap:wrap}
   .tab-btn{background:transparent;border:none;padding:10px 20px;cursor:pointer;font-family:'Noto Sans Thai','Inter',system-ui,sans-serif;font-size:14px;font-weight:600;color:var(--muted);border-bottom:3px solid transparent;margin-bottom:-2px;transition:.2s}
   .tab-btn:hover{color:var(--primary)}
@@ -19,9 +19,13 @@
   .tab-panel{display:none}
   .tab-panel.active{display:block}
 
-  .qt-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,1fr);gap:18px;align-items:start}
-  @media (max-width:1000px){.qt-grid{grid-template-columns:1fr}}
-  .qt-col{display:flex;flex-direction:column;gap:16px;min-width:0}
+  .quote-tabs,.quote-list-toolbar{justify-content:space-between;align-items:center;gap:10px}
+  .quote-year,#statusFilterBar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .quote-year label{font-size:13px;font-weight:600}
+  .quote-year select{width:auto;min-width:140px}
+  .quote-modal-box{width:760px}
+  #quoteModal .modal-footer{justify-content:flex-end}
+  #quoteModal .result-list{max-height:220px}
 
   .search-wrap{position:relative}
   .search-wrap .ico{position:absolute;left:14px;top:50%;transform:translateY(-50%);font-size:15px;color:var(--faint);pointer-events:none}
@@ -80,17 +84,17 @@
   .stat-mini .vl{font-size:22px;font-weight:700;color:var(--primary);margin-top:3px}
   .stat-mini .su{font-size:11.5px;color:var(--faint);margin-top:2px}
 
-  /* ── ใบพิมพ์ A4 (รองรับหลายหน้า — เหมือน Master_Tax_Invoice.html) ──
-     แบ่งหน้าตามความสูงจริงของข้อความภาษาไทย โดยวัดพื้นที่หัว/ท้ายเอกสารด้วย
-     .a4-page ต้องเป็น min-height:auto (ให้ page-break ทำงานถูก) แปลว่า flex margin-top:auto
-     ใช้พื้นที่สำรองท้ายหน้าเพื่อให้ยอดรวมและลายเซ็นไม่ซ้อนเลขหน้า ── */
-  .a4-page{width:210mm;min-height:297mm;margin:0 auto 16px;background:#fff;padding:14mm;box-sizing:border-box;box-shadow:0 2px 12px rgba(0,0,0,.15);font-size:12.5px;color:#1e293b;position:relative}
+  /* แบ่งหน้าตามความสูงจริง และวางยอดรวมกับลายเซ็นท้ายหน้าสุดท้าย */
+  .a4-page{display:flex;flex-direction:column;width:210mm;min-height:297mm;margin:0 auto 16px;background:#fff;padding:14mm;box-sizing:border-box;box-shadow:0 2px 12px rgba(0,0,0,.15);font-size:12.5px;color:#1e293b}
   .a4-page + .a4-page{page-break-before:always}
+  .quote-page-end{margin-top:auto;break-inside:avoid}
+  #printArea{display:none}
   @media print{
-    body *{visibility:hidden}
-    #printArea, #printArea *{visibility:visible}
-    #printArea{position:absolute;top:0;left:0;width:100%}
-    .a4-page{width:auto;min-height:auto;margin:0;padding:0;box-shadow:none;page-break-after:always}
+    body.quote-printing{display:block;height:auto;overflow:visible!important;margin:0;padding:0}
+    body.quote-printing > :not(#printArea):not(.syy-print-probe){display:none!important}
+    body.quote-printing #printArea{display:block;width:100%}
+    .a4-page{width:auto;min-height:276mm;margin:0;padding:0;box-shadow:none;page-break-after:always}
+    .a4-page + .a4-page{page-break-before:auto}
     .a4-page:last-child{page-break-after:auto}
     .print-items-table thead{display:table-header-group}
     .print-items-table tr{page-break-inside:avoid}
@@ -111,7 +115,7 @@
   .print-totals{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-top:14px}
   .print-baht-text{font-size:11px;color:var(--muted);text-align:right;margin-top:4px}
   .print-sign-row{display:grid;grid-template-columns:1fr 1fr;gap:30px;margin-top:34px;text-align:center;font-size:11.5px;color:#475569}
-  .a4-foot-note{position:absolute;bottom:8mm;left:14mm;right:14mm;font-size:10.5px;color:var(--faint);display:flex;justify-content:space-between;border-top:1px solid var(--line);padding-top:4px}
+  .a4-foot-note{margin-top:8px;font-size:10.5px;color:var(--faint);display:flex;justify-content:space-between;border-top:1px solid var(--line);padding-top:4px}
   .print-continued{text-align:center;color:var(--faint);font-size:12px;margin-top:14px}
 
   .status-draft{background:var(--line-soft);color:#475569}
@@ -124,160 +128,47 @@
 
 <div class="page">
   <div class="page-head">
-    <div class="crumb"><span>เอกสารขาย</span><span class="sep">›</span><b>ใบเสนอราคา</b></div>
+    <div class="crumb"><span>เอกสาร</span><span class="sep">›</span><b>ใบเสนอราคา</b></div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <span style="font-size:12px;color:var(--faint)">F2 ค้นหาสินค้า</span>
-      <button class="btn btn-ghost" onclick="loadPageData(currentPageYear === 'all' ? 'all' : currentPageYear)">🔄 รีเฟรช</button>
-      <button class="btn btn-primary" onclick="newQuotation()">➕ ใบเสนอราคาใหม่</button>
+      <button type="button" class="btn btn-ghost btn-icon" title="สลับความหนาแน่นแถว" onclick="toggleDensity()">≡</button>
+      <button type="button" class="btn btn-ghost" id="btnQuoteRefresh" title="รีเฟรชข้อมูลจากฐานข้อมูล" onclick="loadPageData(currentPageYear,null,null,true)">🔄 รีเฟรช</button>
+      <button type="button" class="btn btn-primary" id="btnAddQuote" onclick="newQuotation()">+ เพิ่มใบเสนอราคา</button>
     </div>
   </div>
-
   <div class="page-body">
-    <div class="tab-bar">
-      <button class="tab-btn active" id="tabBtnBuild" onclick="switchTab('build')">✏️ สร้างใบเสนอราคา</button>
-      <button class="tab-btn" id="tabBtnDoc" onclick="switchTab('doc')">🖨️ ตัวอย่างเอกสาร</button>
-      <button class="tab-btn" id="tabBtnList" onclick="switchTab('list')">📋 ทะเบียนใบเสนอราคา</button>
+    <div class="tab-bar quote-tabs">
+      <div style="display:flex;gap:6px">
+        <button type="button" class="tab-btn active" id="tabBtnList" onclick="switchTab('list')">📋 รายการใบเสนอราคา</button>
+        <button type="button" class="tab-btn" id="tabBtnDash" onclick="switchTab('dash')">📊 แดชบอร์ดสรุป</button>
+      </div>
+      <div class="quote-year">
+        <label for="listYearSelect">📅 แสดงข้อมูลปี:</label>
+        <select id="listYearSelect" class="form-control" onchange="onListYearChange()"><option value="all">ทุกปี</option></select>
+        <span id="listYearLoadingBadge" style="display:none;color:var(--primary)">⏳ กำลังโหลด...</span>
+      </div>
     </div>
-
-    <!-- ══════════ TAB: BUILD ══════════ -->
-    <div class="tab-panel active" id="panelBuild">
-      <div class="qt-grid">
-        <div class="qt-col">
-
-          <!-- ลูกค้า / เงื่อนไข -->
-          <div class="card card-pad">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
-              <span style="font-size:15px;font-weight:600;color:var(--ink)">🧑‍💼 ลูกค้าและเงื่อนไข</span>
-              <span class="mono" style="font-size:12px;font-weight:700;color:var(--primary);background:var(--primary-soft);border:1px solid var(--primary-line);border-radius:6px;padding:3px 10px" id="qtNoBadge">ฉบับร่าง (ยังไม่บันทึก)</span>
-            </div>
-            <div class="form-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:11px">
-              <div class="form-group">
-                <label>ลูกค้า *</label>
-                <select id="selCustomer" class="form-control"></select>
-                <? if (userRole === 'staff' || userRole === 'admin') { ?>
-                <button type="button" class="btn btn-ghost" onclick="openQuickAddCustomer()">+ เพิ่มลูกค้าด่วน</button>
-                <? } ?>
-              </div>
-              <div class="form-group">
-                <label>วันที่เสนอราคา</label>
-                <input type="date" id="inpQuoteDate" class="form-control">
-              </div>
-              <div class="form-group">
-                <label>ยืนราคา</label>
-                <select id="selValidDays" class="form-control">
-                  <option value="7">7 วัน</option>
-                  <option value="15" selected>15 วัน</option>
-                  <option value="30">30 วัน</option>
-                </select>
-              </div>
-              <div class="form-group">
-                <label>อ้างอิง Customer PO</label>
-                <input type="text" id="inpCustomerPo" class="form-control" placeholder="เลขที่ใบสั่งซื้อของลูกค้า (ถ้ามี)">
-              </div>
-              <div class="form-group full">
-                <label>รถ / ทะเบียน (ถ้ามี)</label>
-                <input type="text" id="inpVehicleNote" class="form-control" placeholder="เช่น Hilux Vigo 2.5 · กข-1234">
-              </div>
-              <div class="form-group full">
-                <label>หมายเหตุ</label>
-                <input type="text" id="inpNote" class="form-control" placeholder="ไม่บังคับ">
-              </div>
-            </div>
-          </div>
-
-          <!-- รายการสินค้า -->
-          <div class="card">
-            <div class="toolbar">
-              <span style="font-size:15px;font-weight:600;color:var(--ink)">🛒 รายการสินค้า <span style="font-size:12px;color:var(--faint);font-weight:400" id="lineCountLabel">(0 รายการ · 0 ชิ้น)</span></span>
-            </div>
-            <div class="card-pad" style="padding-top:12px">
-              <div class="search-wrap">
-                <span class="ico">⌕</span>
-                <input type="text" id="searchInput" class="search-input" placeholder="ค้นหา/สแกน ชื่อ · รหัส · P/N · บาร์โค้ด แล้วเลือกจากรายการด้านล่าง" oninput="onSearchInput()" onkeydown="onSearchKey(event)">
-              </div>
-
-              <div class="pill-row">
-                <button class="pill active" data-stock="all" onclick="setStockFilter('all',this)">ทั้งหมด</button>
-                <button class="pill" data-stock="instock" onclick="setStockFilter('instock',this)">มีของ</button>
-                <button class="pill" data-stock="low" onclick="setStockFilter('low',this)">⚠️ สต็อกต่ำ</button>
-                <span style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
-                  <select id="filterCategory" class="select" style="max-width:150px" onchange="renderResults()"><option value="">หมวดหมู่: ทั้งหมด</option></select>
-                  <select id="filterPartType" class="select" style="max-width:130px" onchange="renderResults()">
-                    <option value="">ประเภท: ทั้งหมด</option>
-                    <option value="แท้">แท้</option>
-                    <option value="เทียบ">เทียบ</option>
-                  </select>
-                </span>
-              </div>
-
-              <div class="result-count" id="resultCount"></div>
-              <div class="result-list" id="resultList"></div>
-
-              <div class="item-basket-head" style="margin-top:14px">
-                <span>รายการ</span><span>จำนวน</span><span>ราคา/หน่วย</span><span>จำนวนเงิน</span><span></span>
-              </div>
-              <div id="itemBasket"></div>
-            </div>
-          </div>
-
-          <!-- ผลกระทบสต๊อก -->
-          <div class="card card-pad">
-            <div style="font-size:15px;font-weight:600;color:var(--ink);margin-bottom:8px">📦 ผลกระทบต่อสต๊อก</div>
-            <div style="font-size:12.5px;color:#475569;line-height:1.7">
-              ใบเสนอราคาเป็นเอกสารเสนอขาย <b>ไม่มีการเคลื่อนไหวใน Stock_Movements และไม่ลดสต๊อกจริง</b>
-              — สต๊อกจะถูกตัดจริงเมื่อบันทึกที่เมนู "ตัดสต๊อก / ขายหน้าร้าน" เท่านั้น
-            </div>
-            <div id="stockWarnBox" style="margin-top:8px"></div>
-          </div>
+    <div class="tab-panel active" id="panelList">
+      <div class="card">
+        <div class="toolbar quote-list-toolbar">
+          <span class="count" id="recordCount" role="status">กำลังโหลด...</span>
+          <div id="statusFilterBar"></div>
         </div>
-
-        <!-- สรุปยอด -->
-        <div class="qt-col">
-          <div class="card">
-            <div style="background:var(--primary);color:#fff;padding:13px 18px;border-radius:12px 12px 0 0;display:flex;justify-content:space-between;align-items:center">
-              <span style="font-size:15px;font-weight:600">💰 สรุปยอดเสนอราคา</span>
-              <span style="font-size:12px;opacity:.85" id="lineCountBadge">0 รายการ</span>
-            </div>
-            <div class="card-pad" style="display:flex;flex-direction:column;gap:12px">
-              <div class="form-group">
-                <label>ส่วนลดท้ายบิล (%)</label>
-                <input type="number" id="inpDiscPct" class="form-control" min="0" max="100" step="0.5" value="0" oninput="recalcTotals()">
-              </div>
-
-              <div class="totals-box">
-                <div class="totals-row"><span>ยอดรวมก่อนส่วนลด</span><span class="val" id="valSubtotal">฿ 0.00</span></div>
-                <div class="totals-row"><span>ส่วนลด</span><span class="val" id="valDiscount">−฿ 0.00</span></div>
-                <div class="totals-row"><span>ภาษีมูลค่าเพิ่ม 7%</span><span class="val" id="valVat">฿ 0.00</span></div>
-                <div class="totals-row grand"><span>ยอดสุทธิ</span><span class="val" id="valGrand">฿ 0.00</span></div>
-              </div>
-
-              <div class="profit-box">
-                <div class="profit-row"><span>ต้นทุนรวม (ไม่โชว์ลูกค้า)</span><span class="val" id="valCost">฿ 0.00</span></div>
-                <div class="profit-row"><span>กำไรขั้นต้น</span><span class="val" id="valProfit">฿ 0.00 · 0%</span></div>
-                <div id="marginWarnBox"></div>
-              </div>
-
-              <div style="display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line-soft);padding-top:11px">
-                <button class="btn btn-primary" style="width:100%" id="btnSaveQuote" onclick="saveQuotationNow()">💾 บันทึกใบเสนอราคา</button>
-                <button class="btn btn-ghost" style="width:100%" onclick="switchTab('doc')">🖨️ ดูตัวอย่างเอกสาร</button>
-              </div>
-            </div>
-          </div>
+        <div class="xlf-filter-summary" id="xlfSummary">
+          <span id="xlfSummaryText"></span>
+          <button type="button" onclick="XLF.clearAll('quote');setListFilter('')">ล้างตัวกรองทั้งหมด</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead id="quoteThead"><tr>
+              <th class="text-center">#</th><th>เลขที่ใบเสนอราคา</th><th>ลูกค้า</th><th>วันที่</th><th class="text-right">ยอดสุทธิ</th>
+              <th class="text-center">สถานะ</th><th class="text-center">จัดการ</th>
+            </tr></thead>
+            <tbody id="listBody"><tr><td colspan="7">⏳ กำลังโหลด...</td></tr></tbody>
+          </table>
         </div>
       </div>
     </div>
-
-    <!-- ══════════ TAB: DOCUMENT ══════════ -->
-    <div class="tab-panel" id="panelDoc">
-      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;align-items:center;margin-bottom:14px">
-        <button class="btn btn-primary" onclick="window.print()">🖨️ พิมพ์ / บันทึกเป็น PDF</button>
-        <button class="btn btn-ghost" id="btnIssueFromDoc" style="display:none" onclick="issueStockFromQuote(editingDocId)">📤 ตัดสต๊อกจากใบนี้</button>
-      </div>
-      <div id="printArea"></div>
-    </div>
-
-    <!-- ══════════ TAB: LIST ══════════ -->
-    <div class="tab-panel" id="panelList">
+    <div class="tab-panel" id="panelDash">
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:16px">
         <div class="stat-mini">
           <div class="lb">เปิดค้างอยู่ (ร่าง/ส่งแล้ว)</div>
@@ -295,30 +186,108 @@
           <div class="su">ควรติดตามลูกค้าก่อนหมดอายุ</div>
         </div>
       </div>
-
-      <div class="card">
-        <div class="toolbar" style="justify-content:space-between;flex-wrap:wrap;gap:10px">
-          <span style="font-size:15px;font-weight:600;color:var(--ink)">📋 ทะเบียนใบเสนอราคา</span>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <label for="listYearSelect" style="font-weight:600;white-space:nowrap">📅 แสดงข้อมูลปี:</label>
-            <select id="listYearSelect" class="form-control" style="width:auto;min-width:140px" onchange="onListYearChange()"></select>
-            <span id="listYearLoadingBadge" style="display:none;color:#005088">⏳ กำลังโหลด...</span>
-          </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap" id="statusFilterBar"></div>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr>
-              <th>เลขที่</th><th>ลูกค้า</th><th>วันที่</th><th class="text-right">ยอดสุทธิ</th>
-              <th class="text-center">สถานะ</th><th class="text-center">การกระทำ</th>
-            </tr></thead>
-            <tbody id="listBody"><tr><td colspan="6">⏳ กำลังโหลด...</td></tr></tbody>
-          </table>
-        </div>
-      </div>
     </div>
   </div>
 </div>
+
+<div class="modal-overlay" id="quoteModal">
+  <div class="modal-box quote-modal-box" role="dialog" aria-modal="true" aria-labelledby="quoteModalTitle">
+    <div class="modal-header">
+      <span id="quoteModalTitle">เพิ่มใบเสนอราคา</span>
+      <button type="button" class="modal-close" aria-label="ปิด" onclick="closeQuotation()">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="section-label">ข้อมูลใบเสนอราคา</div>
+      <p class="field-hint" id="qtNoBadge">ฉบับร่าง (ยังไม่บันทึก)</p>
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="selCustomer">ลูกค้า *</label>
+          <select id="selCustomer" class="form-control"></select>
+          <? if (userRole === 'staff' || userRole === 'admin') { ?>
+          <button type="button" class="btn btn-ghost" onclick="openQuickAddCustomer()">+ เพิ่มลูกค้าด่วน</button>
+          <? } ?>
+        </div>
+        <div class="form-group">
+          <label for="inpQuoteDate">วันที่เสนอราคา</label>
+          <input type="date" id="inpQuoteDate" class="form-control">
+        </div>
+        <div class="form-group">
+          <label for="selValidDays">ยืนราคา</label>
+          <select id="selValidDays" class="form-control">
+            <option value="7">7 วัน</option>
+            <option value="15" selected>15 วัน</option>
+            <option value="30">30 วัน</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="inpCustomerPo">อ้างอิง Customer PO</label>
+          <input type="text" id="inpCustomerPo" class="form-control" placeholder="เลขที่ใบสั่งซื้อของลูกค้า (ถ้ามี)">
+        </div>
+        <div class="form-group full">
+          <label for="inpVehicleNote">รถ / ทะเบียน (ถ้ามี)</label>
+          <input type="text" id="inpVehicleNote" class="form-control" placeholder="เช่น Hilux Vigo 2.5 · กข-1234">
+        </div>
+      </div>
+      <div class="section-label">รายการสินค้า <span id="lineCountLabel">(0 รายการ · 0 ชิ้น)</span></div>
+      <div class="search-wrap">
+        <span class="ico">⌕</span>
+        <input type="text" id="searchInput" class="search-input" placeholder="ค้นหา/สแกน ชื่อ · รหัส · P/N · บาร์โค้ด แล้วเลือกจากรายการด้านล่าง" oninput="onSearchInput()" onkeydown="onSearchKey(event)">
+      </div>
+
+      <div class="pill-row">
+        <button class="pill active" data-stock="all" onclick="setStockFilter('all',this)">ทั้งหมด</button>
+        <button class="pill" data-stock="instock" onclick="setStockFilter('instock',this)">มีของ</button>
+        <button class="pill" data-stock="low" onclick="setStockFilter('low',this)">⚠️ สต็อกต่ำ</button>
+        <span style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
+          <select id="filterCategory" class="select" style="max-width:150px" onchange="renderResults()"><option value="">หมวดหมู่: ทั้งหมด</option></select>
+          <select id="filterPartType" class="select" style="max-width:130px" onchange="renderResults()">
+            <option value="">ประเภท: ทั้งหมด</option>
+            <option value="แท้">แท้</option>
+            <option value="เทียบ">เทียบ</option>
+          </select>
+        </span>
+      </div>
+
+      <div class="result-count" id="resultCount"></div>
+      <div class="result-list" id="resultList"></div>
+
+      <div class="item-basket-head" style="margin-top:14px">
+        <span>รายการ</span><span>จำนวน</span><span>ราคา/หน่วย</span><span>จำนวนเงิน</span><span></span>
+      </div>
+      <div id="itemBasket"></div>
+      <p class="field-hint">บันทึกใบเสนอราคาโดยไม่ตัดสต๊อก ตัดสต๊อกได้จากทะเบียนเมื่อปิดงานขายสำเร็จ</p>
+      <div id="stockWarnBox"></div>
+      <div class="section-label">สรุปยอดเสนอราคา</div>
+      <div class="form-group">
+        <label for="inpDiscPct">ส่วนลดท้ายบิล (%)</label>
+        <input type="number" id="inpDiscPct" class="form-control" min="0" max="100" step="0.5" value="0" oninput="recalcTotals()">
+      </div>
+
+      <div class="totals-box">
+        <div class="totals-row"><span>ยอดรวมก่อนส่วนลด</span><span class="val" id="valSubtotal">฿ 0.00</span></div>
+        <div class="totals-row"><span>ส่วนลด</span><span class="val" id="valDiscount">−฿ 0.00</span></div>
+        <div class="totals-row"><span>ภาษีมูลค่าเพิ่ม 7%</span><span class="val" id="valVat">฿ 0.00</span></div>
+        <div class="totals-row grand"><span>ยอดสุทธิ</span><span class="val" id="valGrand">฿ 0.00</span></div>
+      </div>
+
+      <div class="profit-box">
+        <div class="profit-row"><span>ต้นทุนรวม (ไม่โชว์ลูกค้า)</span><span class="val" id="valCost">฿ 0.00</span></div>
+        <div class="profit-row"><span>กำไรขั้นต้น</span><span class="val" id="valProfit">฿ 0.00 · 0%</span></div>
+        <div id="marginWarnBox"></div>
+      </div>
+      <div class="section-label"><label for="inpNote">หมายเหตุ</label></div>
+      <div class="form-group">
+        <textarea id="inpNote" class="form-control" rows="2" placeholder="หมายเหตุเพิ่มเติม (ถ้ามี)"></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-ghost" onclick="closeQuotation()">ยกเลิก</button>
+      <button type="button" class="btn btn-primary" id="btnSaveQuote" onclick="saveQuotationNow()">บันทึกใบเสนอราคา</button>
+    </div>
+  </div>
+</div>
+
+<div id="printArea"></div>
 
 <div class="modal-overlay" id="quickCustomerModal">
   <div class="modal-box" style="width:520px">
@@ -341,6 +310,7 @@
 
 <?!= include_('UiSystem'); ?>
 <?!= include_('Shared'); ?>
+<?!= include_('XLFilter'); ?>
 <script>
 var AUTH_TOKEN  = "<?= authToken ?>";
 var WEB_APP_URL = "<?= webAppUrl ?>";
@@ -356,7 +326,7 @@ var quoteRequestId = "";
 var quotationSaving = false;
 var quickCustomerSaving = false;
 var listStatusFilter = '';
-// ★ ปีที่กำลังแสดงอยู่ในทะเบียนตอนนี้ ('all' = ทุกปี, หรือตัวเลข พ.ศ.) — เริ่มต้นเป็นปีล่าสุดเสมอ
+// ทะเบียนเริ่มจากทุกปี หากผู้ใช้ยังไม่ได้เลือกปีไว้
 var currentPageYear = null;
 var availableYearsCache = [];
 var quotationBootstrapped = false;
@@ -374,13 +344,11 @@ syyOnReady( function () {
 });
 
 document.addEventListener('keydown', function (e) {
-  if (e.key === 'F2') { e.preventDefault(); document.getElementById('searchInput').focus(); }
+  if(e.key==='F2'&&syyModalStack.at(-1)?.element.id==='quoteModal'){e.preventDefault();document.getElementById('searchInput').focus();}
 });
 
 /* ═══ Data ═══ */
-// ★ yearParam: undefined/null = ปีล่าสุด (ค่าเริ่มต้น), ตัวเลข พ.ศ. = ปีนั้น, 'all' = ทุกปี
-//   (เดิมดึงใบเสนอราคา "ทุกใบทุกปี" ทุกครั้งที่เปิดหน้า — ปรับให้กรองตามปีฝั่ง server แทน
-//   ลดการอ่าน Firestore ลงมาก โดยเฉพาะร้านที่เปิดมานานสะสมใบเสนอราคาไว้เยอะ)
+// ดึงทะเบียนทุกปีหรือปีที่เลือกทีละหน้าผ่าน server cursor
 var documentPager;
 syyOnReady(function(){documentPager=syyDocumentPager({container:'#panelList .card',api:'getQuotationListData',key:'quotations',year:function(){return currentPageYear;},rows:function(){return quotations;},invalidate:function(){quotationLoadGeneration++;},render:function(){renderList();}});});
 var quotationLoadGeneration=0,quotationSectionVersions={},quotationCatalogPrepared=false,quotationCatalogPreparing=false,quotationRestoredCatalog=null;
@@ -390,12 +358,13 @@ function loadPageData(yearParam, afterLoad, onError, forceFull) {
   if(quotationBootstrapped && yearParam==null){yearParam=currentPageYear;forceFull=true;}
   if(syyReadFresh)forceFull=true;
   if(documentPager)documentPager.beginRefresh();
-  var btn = document.querySelector('.page-head .btn-ghost');
+  var btn = document.getElementById('btnQuoteRefresh');
   if (btn) btnBusy(btn, 'กำลังโหลด...');
   var badge = document.getElementById('listYearLoadingBadge');
   if (badge) badge.style.display = 'inline';
   var apiName = quotationBootstrapped && !forceFull ? 'getQuotationListData' : 'getQuotationPageData';
-  if(!quotationBootstrapped&&yearParam==null){var savedYear=syyLocalGet('view','quotation-year');if(savedYear)yearParam=savedYear;}
+  if(!quotationBootstrapped&&yearParam==null)yearParam=syyLocalGet('view','quotation-year')||'all';
+  renderQuoteHeader();
   callApi(apiName, [yearParam || '',{compactCatalog:true,sectionVersions:quotationSectionVersions,search:documentPager?documentPager.searchOptions():{}}], function (data, readInfo) {
     if(requestGeneration!==quotationLoadGeneration)return;
     if(revision!==syyDataRevision()){syyDataFailed();if(documentPager)documentPager.cancel();if(btn)btnDone(btn);if(badge)badge.style.display='none';return;}
@@ -437,6 +406,10 @@ function loadPageData(yearParam, afterLoad, onError, forceFull) {
     syyDataFailed();if(documentPager)documentPager.cancel();
     if (btn) btnDone(btn);
     if (badge) badge.style.display = 'none';
+    if(!quotationBootstrapped){
+      document.getElementById('recordCount').textContent='โหลดไม่สำเร็จ';
+      document.getElementById('listBody').innerHTML=emptyStateHtml(7,{title:'โหลดรายการใบเสนอราคาไม่สำเร็จ',actions:[{label:'ลองอีกครั้ง',primary:true,onclick:'loadPageData()'}]});
+    }
     populateListYearDropdown();
     toast('โหลดข้อมูลไม่สำเร็จ: ' + esc(syyErrorMessage(err)), 'err');
     if (typeof onError === 'function') onError(err);
@@ -450,7 +423,7 @@ function populateListYearDropdown() {
   sel.innerHTML = availableYearsCache.map(function (y) {
     return '<option value="' + y + '">พ.ศ. ' + y + '</option>';
   }).join('') + '<option value="all">— ทุกปี —</option>';
-  sel.value = (currentPageYear === 'all') ? 'all' : String(currentPageYear);
+  sel.value = currentPageYear == null ? 'all' : String(currentPageYear);
 }
 
 // ★ ผู้ใช้เปลี่ยนปีเอง — โหลดใบเสนอราคาใหม่เฉพาะปีที่เลือก (หรือทุกปีถ้าเลือก "ทุกปี")
@@ -512,11 +485,10 @@ function submitQuickAddCustomer(e) {
 
 /* ═══ Tabs ═══ */
 function switchTab(t) {
-  ['build', 'doc', 'list'].forEach(function (x) {
+  ['list', 'dash'].forEach(function (x) {
     document.getElementById('tabBtn' + x.charAt(0).toUpperCase() + x.slice(1)).classList.toggle('active', x === t);
     document.getElementById('panel' + x.charAt(0).toUpperCase() + x.slice(1)).classList.toggle('active', x === t);
   });
-  if (t === 'doc') renderDoc();
   if (t === 'list') renderList();
 }
 
@@ -744,7 +716,6 @@ function updateBasketSummary() {
   });
   var lineCount = basket.length, pieceCount = basket.reduce(function (s, b) { return s + b.qty; }, 0);
   document.getElementById('lineCountLabel').innerText = '(' + lineCount + ' รายการ · ' + pieceCount + ' ชิ้น)';
-  document.getElementById('lineCountBadge').innerText = lineCount + ' รายการ';
 
   var lowLines = basket.filter(function (b) { return b.qty > b.stock; });
   document.getElementById('stockWarnBox').innerHTML = lowLines.length
@@ -782,6 +753,8 @@ function recalcTotals() {
 /* ═══ ใบเสนอราคาใหม่ / บันทึก ═══ */
 function newQuotation(discard) {
   if (quotationSaving) return;
+  // Keep both the stored draft and any early inputs until the initial read offers recovery.
+  if(syyDrafts.quotation&&!syyDrafts.quotation.ready){showQuoteEditor();return;}
   if(!discard&&syyGuardDraft(function(){newQuotation(true);},'quotation'))return;
   editingDocId = null;
   editingQuoteVersion = "";
@@ -796,7 +769,7 @@ function newQuotation(discard) {
   document.getElementById('inpDiscPct').value = '0';
   document.getElementById('qtNoBadge').innerText = 'ฉบับร่าง (ยังไม่บันทึก)';
   renderBasket();
-  switchTab('build');syyDraftClean('quotation');
+  showQuoteEditor();syyDraftClean('quotation');
 }
 
 function loadQuotationIntoBuild(docId,discard) {
@@ -826,10 +799,19 @@ function loadQuotationIntoBuild(docId,discard) {
   document.getElementById('inpNote').value = q.note || '';
   document.getElementById('inpDiscPct').value = q.discPct || 0;
   document.getElementById('qtNoBadge').innerText = q.quoteNo + ' · ' + q.status;
-  renderBasket();syyDraftClean('quotation');
+  renderBasket();showQuoteEditor();syyDraftClean('quotation');
 }
 
-function editQuotation(docId,discard){if(!discard&&syyGuardDraft(function(){editQuotation(docId,true);},'quotation'))return;loadQuotationIntoBuild(docId,true);switchTab('build');}
+function showQuoteEditor(){
+  document.getElementById('quoteModalTitle').textContent=editingDocId?'แก้ไขใบเสนอราคา':'เพิ่มใบเสนอราคา';
+  openModal('quoteModal');
+}
+
+function closeQuotation(discard){
+  if(quotationSaving)return;
+  if(!discard&&syyGuardDraft(function(){closeQuotation(true);},syyDrafts.quotation?'quotation':'quoteModal'))return;
+  closeModal('quoteModal');
+}
 
 function saveQuotationNow() {
   if (quotationSaving||syyLockUnknownWrite('saveQuotation')) return;
@@ -868,15 +850,15 @@ function saveQuotationNow() {
       editingDocId = res.id;
       toast(res.message || 'บันทึกเรียบร้อย');
       var savedYear = new Date(d.quoteDate + 'T00:00:00').getFullYear() + 543;
-      if (res.quotation) {
+      if (res.quotation&&(currentPageYear==='all'||Number(currentPageYear)===savedYear)) {
         var pos = quotations.findIndex(function(q) { return q.id === res.id; });
-        if (pos >= 0) quotations[pos] = res.quotation; else quotations.push(res.quotation);
+        if (pos >= 0) quotations[pos] = res.quotation; else quotations.unshift(res.quotation);
       }
       function finishSavedQuote(){
         quotationSaving=false;btnDone(btn);
         if(availableYearsCache.indexOf(savedYear)<0)availableYearsCache.push(savedYear);
         availableYearsCache.sort(function(a,b){return b-a;});populateListYearDropdown();renderList();
-        if(res.quotation){loadQuotationIntoBuild(res.id,true);syyDraftClean('quotation');switchTab('doc');}
+        syyDraftClean('quotation');closeQuotation(true);switchTab('list');
       }
       if(currentPageYear!=='all' && Number(currentPageYear)!==savedYear)loadPageData(savedYear,finishSavedQuote,function(){finishSavedQuote();toast('บันทึกแล้ว แต่โหลดปีใหม่ไม่สำเร็จ','warn');});
       else finishSavedQuote();
@@ -899,7 +881,7 @@ function saveQuotationNow() {
   });
 }
 
-/* ═══ เอกสาร (ตัวอย่าง/พิมพ์) ═══ */
+/* ═══ พิมพ์ใบเสนอราคาที่บันทึกแล้ว ═══ */
 function thaiDateLong(iso) {
   var d = new Date(iso);
   if (isNaN(d.getTime())) return iso || '-';
@@ -983,7 +965,7 @@ function buildQuoteBottomBlock(ctx) {
       '</div>' +
       '<div style="width:260px;min-width:220px">' +
         '<div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0"><span>รวมเป็นเงิน</span><span class="mono">' + moneyPlain(ctx.t.subtotal) + '</span></div>' +
-        '<div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0"><span>ส่วนลด ' + ctx.t.discPct + '%</span><span class="mono">' + moneyPlain(ctx.t.discAmount) + '</span></div>' +
+        '<div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0"><span>ส่วนลด ' + num(ctx.t.discPct) + '%</span><span class="mono">' + moneyPlain(ctx.t.discAmount) + '</span></div>' +
         '<div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0;border-top:1px solid var(--line)"><span>ภาษีมูลค่าเพิ่ม 7%</span><span class="mono">' + moneyPlain(ctx.t.vat) + '</span></div>' +
         '<div style="display:flex;justify-content:space-between;font-size:15px;font-weight:700;color:var(--primary);border-top:2px solid var(--primary);margin-top:5px;padding-top:8px"><span>ยอดสุทธิ</span><span class="mono">' + moneyPlain(ctx.t.grandTotal) + '</span></div>' +
         '<div class="print-baht-text">(' + numberToThaiText(ctx.t.grandTotal) + ')</div>' +
@@ -1019,52 +1001,35 @@ function buildQuotePage(ctx, pageItems, pageNo, totalPages, isLastPage,offset) {
       '<thead><tr><th style="width:34px">#</th><th class="text-left">รายการ</th><th style="width:64px">จำนวน</th><th style="width:92px">ราคา/หน่วย</th><th style="width:104px">จำนวนเงิน</th></tr></thead>' +
       '<tbody>' + rowsHtml + '</tbody>' +
     '</table>' +
-    bottomHtml +
+    '<footer class="quote-page-end">' + bottomHtml +
     (totalPages > 1 ? '<div class="a4-foot-note"><span>' + esc(ctx.quoteNo) + '</span><span>หน้า ' + pageNo + ' / ' + totalPages + '</span></div>' : '') +
-  '</div>';
+    '</footer></div>';
 }
 
-function renderDoc() {
-  var customerId = document.getElementById('selCustomer').value;
-  var cust = customers.find(function (c) { return c.id === customerId; }) || {};
-  var t = currentTotals();
-  var quoteDate = document.getElementById('inpQuoteDate').value;
-  var validDays = parseInt(document.getElementById('selValidDays').value, 10) || 15;
-  var validUntil = addCalendarDays(quoteDate,validDays);
-
-  var quoteNo = 'ฉบับร่าง (ยังไม่บันทึก)';
-  var docQ = null;
-  if (editingDocId) {
-    docQ = quotations.find(function (x) { return x.id === editingDocId; });
-    if (docQ) quoteNo = docQ.quoteNo;
-  }
-  if (docQ && docQ.customerId === customerId) {
-    cust = {Customer_Name:docQ.customerName, Customer_Type:docQ.customerType,
-      Address:docQ.customerAddress, Tax_ID:docQ.customerTaxId, Branch:docQ.customerBranch, Phone:docQ.customerPhone};
-  }
-
-  var btnIssue = document.getElementById('btnIssueFromDoc');
-  if (docQ && docQ.status === 'ปิดงาน-ขายสำเร็จ') {
-    btnIssue.style.display = '';
-    btnIssue.innerHTML = docQ.stockIssued ? 'ตัดสต๊อกแล้ว (' + esc(docQ.stockIssueBillNo || docQ.stockIssueDoc) + ') · ตัดซ้ำ' : '📤 ตัดสต๊อกจากใบนี้';
-  } else {
-    btnIssue.style.display = 'none';
-  }
-
-  if(docQ&&!syyDraftDirty('quotation')&&Number.isFinite(docQ.grandTotal)){t=Object.assign({},t,docQ);}
-  if(docQ&&syyDraftDirty('quotation'))quoteNo+=' · ร่างแก้ไขยังไม่บันทึก';
+function printQuotation(docId) {
+  var quote = quotations.find(function(row){return row.id===docId;});
+  if(!quote){toast('ไม่พบใบเสนอราคานี้','err');return;}
   var ctx = {
-    cust: cust, t: t, quoteNo: quoteNo,
-    quoteDateTxt: thaiDateLong(quoteDate),
-    validUntilTxt: validUntil ? thaiDateLong(validUntil) : '-',
-    vehicleNote: document.getElementById('inpVehicleNote').value,
-    customerPo: document.getElementById('inpCustomerPo').value,
-    note: document.getElementById('inpNote').value,
-    sellerInfo: sellerInfo
+    cust: {Customer_Name:quote.customerName, Customer_Type:quote.customerType, Address:quote.customerAddress,
+      Tax_ID:quote.customerTaxId, Branch:quote.customerBranch},
+    t: quote, quoteNo: quote.quoteNo, quoteDateTxt: thaiDateLong(quote.quoteDate),
+    validUntilTxt: thaiDateLong(quote.validUntil||addCalendarDays(quote.quoteDate,quote.validDays||15)),
+    vehicleNote: quote.vehicleNote, customerPo: quote.customerPo, note: quote.note, sellerInfo: sellerInfo
   };
-
-syyPrintPages(basket,QT_ROWS_PER_PAGE,function(items,p,total,last,offset){return buildQuotePage(ctx,items,p,total,last,offset);},document.getElementById('printArea'));
+  var host=document.getElementById('printArea');
+  syyPrintPages(quote.items||[], QT_ROWS_PER_PAGE, function(items,page,total,last,offset){
+    return buildQuotePage(ctx,items,page,total,last,offset);
+  }, host);
+  document.body.classList.add('quote-printing');
+  window.print();
 }
+
+window.addEventListener('afterprint',function(){
+  document.body.classList.remove('quote-printing');
+  var host=document.getElementById('printArea');
+  host.syyPrintRevision++;
+  host.replaceChildren();
+});
 
 /* ═══ ทะเบียนใบเสนอราคา ═══ */
 function moneyPlain(n) { return num(n).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -1078,9 +1043,17 @@ function renderStatusFilterBar() {
 }
 function setListFilter(s) { listStatusFilter = s; renderStatusFilterBar(); renderList(); }
 
+var quoteColumns=[{col:'quoteNo',label:'เลขที่ใบเสนอราคา'},{col:'customerName',label:'ลูกค้า'},{col:'quoteDate',label:'วันที่'},{col:'grandTotal',label:'ยอดสุทธิ',type:'number'}];
+function renderQuoteHeader(){
+  syySetMarkup(document.getElementById('quoteThead'),'<tr><th class="text-center" style="width:50px">#</th>'+quoteColumns.map(function(column){return XLF.th(column.label,'quote',column.col);}).join('')+'<th class="text-center">สถานะ</th><th class="col-sticky-right text-center">จัดการ</th></tr>');
+}
+XLF.bindHeaderClicks('#quoteThead',function(){return quotationsByStatus();},renderList);
+function quotationsByStatus(){return listStatusFilter?quotations.filter(function(q){return q.status===listStatusFilter;}):quotations;}
+
 function renderList() {
   if(documentPager)documentPager.render();
-  document.querySelectorAll('#panelList .stat-mini .lb').forEach(function(el){if(!el.dataset.original)el.dataset.original=el.textContent;el.textContent=el.dataset.original+(documentPager&&documentPager.hasMore()?' (เฉพาะที่โหลด)':documentPager&&documentPager.filtered()?' (ช่วงค้นหา)':'');});
+  renderQuoteHeader();
+  document.querySelectorAll('#panelDash .stat-mini .lb').forEach(function(el){if(!el.dataset.original)el.dataset.original=el.textContent;el.textContent=el.dataset.original+(documentPager&&documentPager.hasMore()?' (เฉพาะที่โหลด)':documentPager&&documentPager.filtered()?' (ช่วงค้นหา)':'');});
   var open = quotations.filter(function (q) { return q.status === 'ร่าง' || q.status === 'ส่งลูกค้าแล้ว'; });
   var openValue = open.reduce(function (s, q) { return s + q.grandTotal; }, 0);
   document.getElementById('statOpenCount').innerText = open.length;
@@ -1102,27 +1075,33 @@ function renderList() {
   }).length;
   document.getElementById('statExpiring').innerText = expiring;
 
-  var rows = listStatusFilter ? quotations.filter(function (q) { return q.status === listStatusFilter; }) : quotations;
+  var rows=XLF.apply('quote',quotationsByStatus(),quoteColumns);
+  var columnFiltered=XLF.anyActiveFilter('quote');
+  document.getElementById('xlfSummary').classList.toggle('show',columnFiltered);
+  document.getElementById('xlfSummaryText').textContent='กรองอยู่ '+rows.length+' จาก '+quotations.length+' รายการ';
+  document.getElementById('recordCount').textContent=(documentPager&&documentPager.hasMore()?'โหลดแล้ว ':'ในช่วงที่เลือก ')+quotations.length+' รายการ';
   var body = document.getElementById('listBody');
   if (!rows.length) {
-    body.innerHTML = emptyStateHtml(6, { icon: '📭', title: documentPager&&documentPager.hasMore()?'ยังไม่พบในหน้าที่โหลด (ยังมีหน้าถัดไป)':listStatusFilter||documentPager&&documentPager.filtered()?'ไม่พบใบเสนอราคาตามตัวกรอง':documentPager&&documentPager.hasMore()?'ยังไม่พบในรายการที่โหลด':'ยังไม่มีใบเสนอราคาในช่วงที่เลือก', sub: 'ปรับตัวกรองหรือค้นหาเลขเอกสาร/วันที่จากเซิร์ฟเวอร์' });
+    body.innerHTML = emptyStateHtml(7, { icon: '📭', title: documentPager&&documentPager.hasMore()?'ยังไม่พบในหน้าที่โหลด (ยังมีหน้าถัดไป)':listStatusFilter||columnFiltered||documentPager&&documentPager.filtered()?'ไม่พบใบเสนอราคาตามตัวกรอง':'ยังไม่มีใบเสนอราคาในช่วงที่เลือก', sub: 'ปรับตัวกรองหรือค้นหาเลขเอกสาร/วันที่จากเซิร์ฟเวอร์' });
     return;
   }
-  rows=documentPager?documentPager.window(rows,listStatusFilter):rows;
-  syyPatchRows(body,rows.map(function (q) {
+  rows=documentPager?documentPager.window(rows,JSON.stringify([listStatusFilter,XLF.snapshot('quote')])):rows;
+  var offset=documentPager?documentPager.offset():0;
+  syyPatchRows(body,rows.map(function (q,i) {
     var cls = STATUS_CLASS[q.status] || 'status-draft';
     var statusOptions = statuses.map(function (s) {
       return '<option value="' + esc(s) + '"' + (s === q.status ? ' selected' : '') + '>' + esc(s) + '</option>';
     }).join('');
     return '<tr data-row-key="'+esc(q.id)+'">' +
-      '<td class="mono">' + esc(q.quoteNo) + '</td>' +
+      '<td class="rownum text-center">'+(offset+i+1)+'</td>' +
+      '<td><span class="chip-code">' + esc(q.quoteNo) + '</span></td>' +
       '<td>' + esc(q.customerName) + (q.customerType ? '<div style="font-size:11px;color:var(--faint)">' + esc(q.customerType) + '</div>' : '') + '</td>' +
       '<td>' + esc(thDate(q.quoteDate)) + '</td>' +
       '<td class="text-right mono">' + money(q.grandTotal) + '</td>' +
       '<td class="text-center"><select data-syy-no-search="true" data-quote-status="'+esc(q.id)+'" aria-label="สถานะใบเสนอราคา '+esc(q.quoteNo)+'" class="select ' + cls + '" style="min-height:30px;padding:4px 8px;font-size:11.5px;border:none;font-weight:600" onchange="changeStatus(\'' + escJs(q.id) + '\',this.value)">' + statusOptions + '</select></td>' +
-      '<td class="text-center"><div class="row-actions">' +
-        '<button class="btn btn-icon view" title="ดู/พิมพ์" onclick="viewQuotation(\'' + escJs(q.id) + '\')">👁️</button>' +
-        '<button class="btn btn-icon edit" title="แก้ไข" onclick="editQuotation(\'' + escJs(q.id) + '\')">✏️</button>' +
+      '<td class="col-sticky-right text-center"><div class="row-actions">' +
+        '<button type="button" class="btn btn-icon print" title="พิมพ์ / บันทึกเป็น PDF" onclick="printQuotation(\'' + escJs(q.id) + '\')">🖨️</button>' +
+        '<button type="button" class="btn btn-icon edit" title="แก้ไข" onclick="loadQuotationIntoBuild(\'' + escJs(q.id) + '\')">✏️</button>' +
         (q.status === 'ปิดงาน-ขายสำเร็จ'
           ? '<button class="btn btn-icon" title="' + (q.stockIssued ? 'ตัดสต๊อกแล้ว (' + esc(q.stockIssueBillNo || q.stockIssueDoc) + ') — คลิกเพื่อตัดซ้ำ' : 'ตัดสต๊อกจากใบนี้') + '" onclick="issueStockFromQuote(\'' + escJs(q.id) + '\')">' + (q.stockIssued ? '✅' : '📤') + '</button>'
           : '') +
@@ -1132,7 +1111,6 @@ function renderList() {
   }).join(''));syyTableCards(body);
 }
 
-function viewQuotation(docId,discard){if(!discard&&syyGuardDraft(function(){viewQuotation(docId,true);},'quotation'))return;loadQuotationIntoBuild(docId,true);switchTab('doc');}
 
 var quotationStatusPending=Object.create(null);
 function changeStatus(docId, status) {
@@ -1216,14 +1194,14 @@ syyRegisterFreshness({reload:function(){loadPageData(currentPageYear,null,null,t
 <script>
 syyOnReady(function(){syyDraftRegister('quotation',{
  capture:function(){return {fields:syyQuoteDraftFields(),basket:basket.map(function(b){return {productCode:b.productCode,productName:b.productName,partNumber:b.partNumber,qty:b.qty,unitPrice:b.unitPrice,costPrice:b.costPrice};}),raw:Array.from(document.querySelectorAll('#itemBasket .item-basket-row')).map(function(row){return {qty:row.querySelector('.quote-qty').value,price:row.querySelector('.price-input').value};}),editingDocId:editingDocId,updateTime:editingQuoteVersion,requestId:quoteRequestId,customerOption:document.getElementById('selCustomer').selectedOptions[0]?.text||'',quoteBadge:document.getElementById('qtNoBadge').textContent,unknown:!!syyUnknownWrites.saveQuotation};},
- restore:function(d){if(!d||!Array.isArray(d.basket)||d.basket.length>200)return;editingDocId=d.editingDocId||null;editingQuoteVersion=d.updateTime||"";quoteRequestId=d.requestId||"";basket=d.basket.map(function(b){var p=products.find(function(x){return x.productCode===b.productCode;});return Object.assign({},b,{stock:p?num(p.currentStock):0});});renderBasket();var customer=document.getElementById('selCustomer'),customerId=d.fields&&d.fields.selCustomer;if(customerId&&!Array.from(customer.options).some(function(o){return o.value===customerId;}))customer.add(new Option(d.customerOption||'ลูกค้าในร่างเดิม',customerId));syyWriteFields(d.fields);document.getElementById('qtNoBadge').textContent=d.quoteBadge||'ร่างที่กู้คืน (ยังไม่บันทึก)';Array.from(document.querySelectorAll('#itemBasket .item-basket-row')).forEach(function(row,i){if(d.raw&&d.raw[i]){row.querySelector('.quote-qty').value=d.raw[i].qty;row.querySelector('.price-input').value=d.raw[i].price;}});switchTab('build');if(d.unknown){syyUnknownWrites.saveQuotation=true;syyLockUnknownWrite('saveQuotation');}}
+ restore:function(d){if(!d||!Array.isArray(d.basket)||d.basket.length>200)return;editingDocId=d.editingDocId||null;editingQuoteVersion=d.updateTime||"";quoteRequestId=d.requestId||"";basket=d.basket.map(function(b){var p=products.find(function(x){return x.productCode===b.productCode;});return Object.assign({},b,{stock:p?num(p.currentStock):0});});renderBasket();var customer=document.getElementById('selCustomer'),customerId=d.fields&&d.fields.selCustomer;if(customerId&&!Array.from(customer.options).some(function(o){return o.value===customerId;}))customer.add(new Option(d.customerOption||'ลูกค้าในร่างเดิม',customerId));syyWriteFields(d.fields);document.getElementById('qtNoBadge').textContent=d.quoteBadge||'ร่างที่กู้คืน (ยังไม่บันทึก)';Array.from(document.querySelectorAll('#itemBasket .item-basket-row')).forEach(function(row,i){if(d.raw&&d.raw[i]){row.querySelector('.quote-qty').value=d.raw[i].qty;row.querySelector('.price-input').value=d.raw[i].price;}});showQuoteEditor();if(d.unknown){syyUnknownWrites.saveQuotation=true;syyLockUnknownWrite('saveQuotation');}}
 });});
 </script>
 <script>
 function syyQuoteDraftFields(){var values={};['selCustomer','inpQuoteDate','selValidDays','inpCustomerPo','inpVehicleNote','inpNote','inpDiscPct'].forEach(function(id){values[id]=document.getElementById(id).value;});return values;}
 </script>
 <script>
-syyOnReady(function(){syyViewRegister('quotation',function(){return {status:listStatusFilter,tab:document.getElementById('panelList').classList.contains('active')?'list':'build',scroll:window.scrollY};},function(v){listStatusFilter=v.status||'';renderStatusFilterBar();renderList();switchTab(v.tab==='list'?'list':'build');requestAnimationFrame(function(){window.scrollTo(0,v.scroll||0);});});});
+syyOnReady(function(){syyViewRegister('quotation',function(){return {status:listStatusFilter,scroll:document.querySelector('#panelList .table-wrap').scrollTop};},function(v){listStatusFilter=v.status||'';renderStatusFilterBar();renderList();requestAnimationFrame(function(){document.querySelector('#panelList .table-wrap').scrollTop=v.scroll||0;});});});
 </script>
 </body>
 </html>
