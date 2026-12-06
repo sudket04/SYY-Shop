@@ -1269,6 +1269,45 @@ async function main(){
     const pages=await p.locator('#printArea .a4-page').count();
     const pdf=await p.pdf({format:'A4',preferCSSPageSize:true});assert.equal((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length,pages);assert.deepEqual(p.errors,[]);await p.close();
   });
+  await check('Quotation print keeps totals and signatures on the last A4 page with oversized text',async()=>{
+    const p=await pageFor('Quotation.html');
+    const text='ทดสอบข้อความภาษาไทยที่ยาวเกินหนึ่งหน้ากระดาษ '.repeat(220)+'ข้อความสุดท้าย';
+    for(const field of ['none','name','note']){
+      await p.evaluate(({field,text})=>{
+        quotations=[{id:'Q1',quoteNo:'QT-1',status:'ร่าง',quoteDate:'2026-10-18',validDays:15,customerName:'ลูกค้าทดสอบ',
+          discPct:10,subtotal:300,discAmount:30,vat:18.9,grandTotal:288.9,note:field==='note'?text:'',
+          items:[{productCode:'P1',partNumber:'PN-1',productName:field==='name'?text:'อะไหล่',qty:2,unitPrice:150}]}];
+        renderList();
+        window.print=()=>{window.previewRequested=true;};
+      },{field,text});
+      const calls=await p.evaluate(()=>apiCalls.length);
+      await p.locator('#listBody .print').click();
+      await p.emulateMedia({media:'print'});
+      await p.evaluate(()=>document.fonts.ready);
+      const pages=p.locator('#printArea .a4-page');
+      const count=await pages.count();
+      if(field==='none')assert.equal(count,1);else assert(count>1);
+      const final=pages.last();
+      assert.equal(await pages.locator('.print-totals-row').count(),1);
+      assert.equal(await pages.locator('.print-sign-row').count(),1);
+      assert.equal(await final.locator('.print-sign-row').count(),1);
+      assert.equal(await final.locator('.print-totals-table .grand').innerText(),'ยอดสุทธิ\n288.90');
+      assert.equal(await final.locator('.print-totals-table .line span').nth(4).innerText(),'ภาษีมูลค่าเพิ่ม');
+      assert.equal(await pages.locator('tbody .col-no').allTextContents().then(values=>values.filter(Boolean).join(',')),'1');
+      const fieldSelector=field==='name'?'.quote-print-description':'.quote-print-note > div';
+      if(field!=='none')assert((await pages.locator(fieldSelector).allTextContents()).join('').startsWith(text));
+      const bottomGap=await final.evaluate(el=>el.getBoundingClientRect().bottom-el.querySelector('.quote-page-end').getBoundingClientRect().bottom);
+      assert(bottomGap<=1);
+      const pdf=await p.pdf({format:'A4',preferCSSPageSize:true});
+      assert.equal((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length,count);
+      assert.equal(await p.evaluate(()=>window.previewRequested),true);
+      assert.equal(await p.evaluate(()=>apiCalls.length),calls);
+      await p.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
+      await p.emulateMedia({media:'screen'});
+    }
+    assert.deepEqual(p.errors,[]);
+    await p.close();
+  });
   await check('10,000-row catalog preserves Viewer search, global facets, local pagination, export and retry',async()=>{
     const {setup,plain}=require('./support/services.cjs'),s=setup();
     for(let i=0;i<10000;i++)s.put('Master_Products/P'+String(i).padStart(5,'0'),{Product_Name:'อะไหล่ '+i,Part_Type:i%2?'แท้':'เทียบ',Barcode:'BC'+i,Current_Stock:10,Min_Stock:2,Cost_Price:i,Selling_Price:i+10});

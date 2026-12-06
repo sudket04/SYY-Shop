@@ -10,6 +10,7 @@
   <base target="_top">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <?!= include_('Styles'); ?>
+  <?!= include_('DocumentPrint'); ?>
   <style>
   /* ทะเบียนและฟอร์มใบเสนอราคา */
   .tab-bar{display:flex;gap:6px;margin-bottom:16px;border-bottom:2px solid var(--line);flex-wrap:wrap}
@@ -85,38 +86,20 @@
   .stat-mini .su{font-size:11.5px;color:var(--faint);margin-top:2px}
 
   /* แบ่งหน้าตามความสูงจริง และวางยอดรวมกับลายเซ็นท้ายหน้าสุดท้าย */
-  .a4-page{display:flex;flex-direction:column;width:210mm;min-height:297mm;margin:0 auto 16px;background:#fff;padding:14mm;box-sizing:border-box;box-shadow:0 2px 12px rgba(0,0,0,.15);font-size:12.5px;color:#1e293b}
-  .a4-page + .a4-page{page-break-before:always}
-  .quote-page-end{margin-top:auto;break-inside:avoid}
+  .syy-print-probe .quote-a4-page{width:186mm!important}
+  .quote-a4-page .print-meta-row{gap:12px;flex-wrap:wrap}
+  .quote-print-description,.quote-print-note{white-space:pre-wrap;overflow-wrap:anywhere}
+  .quote-print-note{font-size:12px;margin-top:8px}
+  .quote-print-terms{font-size:11px;margin-top:6px}
+  .quote-a4-page .print-sign-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;overflow-wrap:anywhere}
+  .print-continued{text-align:center;color:var(--faint);font-size:12px;margin-top:10px}
   #printArea{display:none}
   @media print{
     body.quote-printing{display:block;height:auto;overflow:visible!important;margin:0;padding:0}
     body.quote-printing > :not(#printArea):not(.syy-print-probe){display:none!important}
     body.quote-printing #printArea{display:block;width:100%}
-    .a4-page{width:auto;min-height:276mm;margin:0;padding:0;box-shadow:none;page-break-after:always}
-    .a4-page + .a4-page{page-break-before:auto}
-    .a4-page:last-child{page-break-after:auto}
-    .print-items-table thead{display:table-header-group}
-    .print-items-table tr{page-break-inside:avoid}
-    @page{size:A4;margin:10mm}
+    body.quote-printing > .syy-print-probe{display:block!important}
   }
-  .print-logo-box{width:60px;height:60px;border:1px solid var(--line);border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:var(--faint);text-align:center;flex-shrink:0;line-height:1.3}
-  .print-head{display:flex;gap:16px;align-items:flex-start;border-bottom:2px solid var(--primary);padding-bottom:14px}
-  .print-head-center{flex:1;min-width:200px;text-align:center}
-  .print-doc-title{font-size:17px;font-weight:700;color:#1e293b;letter-spacing:1px}
-  .print-doc-sub{font-size:11px;color:var(--muted);letter-spacing:2px;margin-bottom:6px}
-  .print-company-name{font-size:14.5px;font-weight:700;color:var(--primary)}
-  .print-company-line{font-size:11.5px;color:#475569;line-height:1.7}
-  .print-no-box{width:180px;flex-shrink:0}
-  .print-parties{border:1px solid #cbd5e1;border-radius:6px;padding:10px 12px;margin:14px 0;font-size:11.5px;color:#334155;line-height:1.9}
-  .print-items-table{width:100%;border-collapse:collapse;font-size:12px}
-  .print-items-table th{background:var(--primary);color:#fff;padding:8px 10px;font-weight:600}
-  .print-items-table td{padding:8px 10px;border-bottom:1px solid var(--line)}
-  .print-totals{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-top:14px}
-  .print-baht-text{font-size:11px;color:var(--muted);text-align:right;margin-top:4px}
-  .print-sign-row{display:grid;grid-template-columns:1fr 1fr;gap:30px;margin-top:34px;text-align:center;font-size:11.5px;color:#475569}
-  .a4-foot-note{margin-top:8px;font-size:10.5px;color:var(--faint);display:flex;justify-content:space-between;border-top:1px solid var(--line);padding-top:4px}
-  .print-continued{text-align:center;color:var(--faint);font-size:12px;margin-top:14px}
 
   .status-draft{background:var(--line-soft);color:#475569}
   .status-sent{background:var(--info-bg);color:var(--info)}
@@ -264,9 +247,9 @@
       </div>
 
       <div class="totals-box">
-        <div class="totals-row"><span>ยอดรวมก่อนส่วนลด</span><span class="val" id="valSubtotal">฿ 0.00</span></div>
+        <div class="totals-row"><span>ราคา</span><span class="val" id="valSubtotal">฿ 0.00</span></div>
         <div class="totals-row"><span>ส่วนลด</span><span class="val" id="valDiscount">−฿ 0.00</span></div>
-        <div class="totals-row"><span>ภาษีมูลค่าเพิ่ม 7%</span><span class="val" id="valVat">฿ 0.00</span></div>
+        <div class="totals-row"><span>ภาษีมูลค่าเพิ่ม</span><span class="val" id="valVat">฿ 0.00</span></div>
         <div class="totals-row grand"><span>ยอดสุทธิ</span><span class="val" id="valGrand">฿ 0.00</span></div>
       </div>
 
@@ -920,34 +903,31 @@ function numberToThaiText(numVal) {
   return bahtText + (satang === 0 ? 'ถ้วน' : convertGroup(String(satang)) + 'สตางค์');
 }
 
-var QT_ROWS_PER_PAGE = 8;   // แถวสินค้าสูงสุดต่อหน้า (แถวสูงกว่าใบกำกับภาษีเพราะมีบรรทัดรหัส/P-N ย่อยใต้ชื่อ)
+var QT_ROWS_PER_PAGE = 8;
 
 function buildQuoteHead(ctx) {
   return '<div class="print-head">' +
-      '<div class="print-logo-box">โลโก้<br>บริษัท</div>' +
+      '<div class="print-logo"><img src="' + COMPANY_LOGO_BASE64 + '" alt="โลโก้บริษัท"></div>' +
       '<div class="print-head-center">' +
         '<div class="print-doc-title">ใบเสนอราคา (ต้นฉบับ)</div>' +
-        '<div class="print-doc-sub">QUOTATION</div>' +
         '<div class="print-company-name">' + esc(ctx.sellerInfo.name || '') + (ctx.sellerInfo.branch ? ' (' + esc(ctx.sellerInfo.branch) + ')' : '') + '</div>' +
         '<div class="print-company-line">' + esc(ctx.sellerInfo.address || '') + '</div>' +
         '<div class="print-company-line">เลขประจำตัวผู้เสียภาษีอากร ' + esc(ctx.sellerInfo.taxId || '') + '</div>' +
       '</div>' +
-      '<div class="print-no-box">' +
-        '<div style="border:1px solid var(--primary);border-radius:6px;padding:6px 9px;font-size:11.5px;color:var(--primary);font-weight:600;text-align:center" class="mono">เลขที่ ' + esc(ctx.quoteNo) + '</div>' +
-        '<div style="font-size:11px;color:#475569;margin-top:6px;line-height:1.8">' +
-          '<div style="display:flex;justify-content:space-between"><span>วันที่</span><span>' + esc(ctx.quoteDateTxt) + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between"><span>ยืนราคาถึง</span><span>' + esc(ctx.validUntilTxt) + '</span></div>' +
-        '</div>' +
-      '</div>' +
+      '<div class="print-no-box">เลขที่ ' + esc(ctx.quoteNo) + '</div>' +
+    '</div>' +
+    '<div class="print-meta-row">' +
+      '<span>วันที่ ' + esc(ctx.quoteDateTxt) + '</span>' +
+      '<span>ยืนราคาถึง ' + esc(ctx.validUntilTxt) + '</span>' +
     '</div>' +
     '<div class="print-parties">' +
-      '<div style="display:flex;gap:10px;flex-wrap:wrap">' +
-        '<span><b>นามผู้ซื้อ</b> ' + esc(ctx.cust.Customer_Name || '—')+(ctx.cust.Branch&&ctx.cust.Branch!=='ไม่ระบุ'?' ('+esc(ctx.cust.Branch)+')':'') + (ctx.cust.Customer_Type ? ' (' + esc(ctx.cust.Customer_Type) + ')' : '') + '</span>' +
+      '<div class="row"><b>นามผู้ซื้อ</b>' +
+        '<span>' + esc(ctx.cust.Customer_Name || '—')+(ctx.cust.Branch&&ctx.cust.Branch!=='ไม่ระบุ'?' ('+esc(ctx.cust.Branch)+')':'') + (ctx.cust.Customer_Type ? ' (' + esc(ctx.cust.Customer_Type) + ')' : '') + '</span>' +
         '<span style="margin-left:auto"><b>เลขประจำตัวผู้เสียภาษี</b> ' + esc(ctx.cust.Tax_ID || '—') + '</span>' +
       '</div>' +
-      '<div><b>ที่อยู่</b> ' + esc(ctx.cust.Address || '—') + '</div>' +
+      '<div class="row"><b>ที่อยู่</b><span>' + esc(ctx.cust.Address || '—') + '</span></div>' +
       (ctx.vehicleNote || ctx.customerPo
-        ? '<div style="display:flex;gap:10px;flex-wrap:wrap;border-top:1px dashed var(--line);margin-top:5px;padding-top:5px">' +
+        ? '<div class="row" style="flex-wrap:wrap">' +
             (ctx.vehicleNote ? '<span><b>รถ/ทะเบียน</b> ' + esc(ctx.vehicleNote) + '</span>' : '') +
             (ctx.customerPo ? '<span><b>PO ลูกค้า</b> ' + esc(ctx.customerPo) + '</span>' : '') +
           '</div>'
@@ -956,54 +936,61 @@ function buildQuoteHead(ctx) {
 }
 
 function buildQuoteBottomBlock(ctx) {
-  return '<div class="print-totals">' +
-      '<div style="flex:1;min-width:250px;font-size:11px;color:#475569;line-height:1.9">' +
-        '<div style="font-size:10px;font-weight:600;color:var(--faint);letter-spacing:1.2px;text-transform:uppercase;margin-bottom:5px">เงื่อนไขการเสนอราคา</div>' +
-        '1. ราคานี้ยืนถึงวันที่ระบุด้านบน หลังจากนั้นขอสงวนสิทธิ์ปรับราคา<br>' +
-        '2. ราคารวมภาษีมูลค่าเพิ่มตามที่แสดง<br>' +
-        (ctx.note ? '3. หมายเหตุ: ' + esc(ctx.note) : '') +
+  return '<div class="print-totals-row">' +
+      '<div>' +
+        '<div class="print-baht-text">' + numberToThaiText(ctx.t.grandTotal) + '</div>' +
+        '<div class="quote-print-terms"><b>เงื่อนไขการเสนอราคา</b><br>' +
+          '1. ราคานี้ยืนถึงวันที่ระบุด้านบน หลังจากนั้นขอสงวนสิทธิ์ปรับราคา<br>' +
+          '2. ราคารวมภาษีมูลค่าเพิ่มตามที่แสดง' +
+        '</div>' +
       '</div>' +
-      '<div style="width:260px;min-width:220px">' +
-        '<div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0"><span>รวมเป็นเงิน</span><span class="mono">' + moneyPlain(ctx.t.subtotal) + '</span></div>' +
-        '<div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0"><span>ส่วนลด ' + num(ctx.t.discPct) + '%</span><span class="mono">' + moneyPlain(ctx.t.discAmount) + '</span></div>' +
-        '<div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0;border-top:1px solid var(--line)"><span>ภาษีมูลค่าเพิ่ม 7%</span><span class="mono">' + moneyPlain(ctx.t.vat) + '</span></div>' +
-        '<div style="display:flex;justify-content:space-between;font-size:15px;font-weight:700;color:var(--primary);border-top:2px solid var(--primary);margin-top:5px;padding-top:8px"><span>ยอดสุทธิ</span><span class="mono">' + moneyPlain(ctx.t.grandTotal) + '</span></div>' +
-        '<div class="print-baht-text">(' + numberToThaiText(ctx.t.grandTotal) + ')</div>' +
+      '<div class="print-totals-table">' +
+        '<div class="line"><span>ราคา</span><span>' + moneyPlain(ctx.t.subtotal) + '</span></div>' +
+        '<div class="line"><span>ส่วนลด ' + num(ctx.t.discPct) + '%</span><span>' + moneyPlain(ctx.t.discAmount) + '</span></div>' +
+        '<div class="line"><span>ภาษีมูลค่าเพิ่ม</span><span>' + moneyPlain(ctx.t.vat) + '</span></div>' +
+        '<div class="line grand"><span>ยอดสุทธิ</span><span>' + moneyPlain(ctx.t.grandTotal) + '</span></div>' +
       '</div>' +
     '</div>' +
     '<div class="print-sign-row">' +
-      '<div><div style="border-bottom:1px dotted var(--faint);height:44px"></div>ผู้เสนอราคา · ' + esc(ctx.sellerInfo.name || '') + '</div>' +
-      '<div><div style="border-bottom:1px dotted var(--faint);height:44px"></div>ผู้อนุมัติสั่งซื้อ · ลูกค้า</div>' +
+      '<div>ลงชื่อ........................................ผู้เสนอราคา' + (ctx.sellerInfo.name ? '<br>' + esc(ctx.sellerInfo.name) : '') + '</div>' +
+      '<div>ลงชื่อ........................................ผู้อนุมัติสั่งซื้อ</div>' +
     '</div>';
 }
 
-function buildQuotePage(ctx, pageItems, pageNo, totalPages, isLastPage,offset) {
-  var rowsHtml = pageItems.map(function (b, idx) {
-    var runningNo = (offset||0) + idx + 1;
+function buildQuotePage(ctx, pageItems, pageNo, totalPages, isLastPage) {
+  var note = pageItems.find(function(row) { return row.isNote; });
+  var rowsHtml = pageItems.filter(function(row) { return !row.isNote; }).map(function(b) {
     return '<tr>' +
-      '<td class="text-center" style="color:var(--faint)">' + runningNo + '</td>' +
-      '<td>' + esc(b.productName) + '<div class="mono" style="font-size:10.5px;color:var(--faint);margin-top:2px">' + esc(b.productCode) + (b.partNumber ? ' · P/N ' + esc(b.partNumber) : '') + '</div></td>' +
-      '<td class="text-center">' + esc(b.qty) + '</td>' +
-      '<td class="text-right mono">' + moneyPlain(b.unitPrice) + '</td>' +
-      '<td class="text-right mono">' + moneyPlain(b.qty * b.unitPrice) + '</td>' +
+      '<td class="col-no">' + (b.continuation ? '' : b.printLine) + '</td>' +
+      '<td class="quote-print-description">' + esc(b.text) + '</td>' +
+      '<td class="col-qty">' + (b.continuation ? '' : esc(b.qty)) + '</td>' +
+      '<td class="col-price">' + (b.continuation ? '' : moneyPlain(b.unitPrice)) + '</td>' +
+      '<td class="col-amount">' + (b.continuation ? '' : moneyPlain(b.qty * b.unitPrice)) + '</td>' +
     '</tr>';
   }).join('');
 
-  if(!pageItems.length&&pageNo===1)rowsHtml='<tr><td colspan="5" class="text-center">ยังไม่มีรายการสินค้า</td></tr>';
+  if (!pageItems.length && pageNo === 1) rowsHtml = '<tr><td colspan="5" class="text-center">ยังไม่มีรายการสินค้า</td></tr>';
+  var table = rowsHtml ? '<table class="print-items-table">' +
+    '<thead><tr><th class="col-no">ลำดับ</th><th>รายการ</th><th class="col-qty">จำนวน</th><th class="col-price">ราคาหน่วยละ</th><th class="col-amount">จำนวนเงิน</th></tr></thead>' +
+    '<tbody>' + rowsHtml + '</tbody></table>' : '';
 
   var bottomHtml = isLastPage
     ? buildQuoteBottomBlock(ctx)
     : '<div class="print-continued">— มีต่อหน้าถัดไป —</div>';
 
-  return '<div class="a4-page">' +
-    buildQuoteHead(ctx) +
-    '<table class="print-items-table">' +
-      '<thead><tr><th style="width:34px">#</th><th class="text-left">รายการ</th><th style="width:64px">จำนวน</th><th style="width:92px">ราคา/หน่วย</th><th style="width:104px">จำนวนเงิน</th></tr></thead>' +
-      '<tbody>' + rowsHtml + '</tbody>' +
-    '</table>' +
+  return '<div class="a4-page quote-a4-page">' +
+    buildQuoteHead(ctx) + table +
+    (note ? '<div class="quote-print-note"><b>' + (note.continuation ? 'หมายเหตุ (ต่อ)' : 'หมายเหตุ') + '</b><div>' + esc(note.text) + '</div></div>' : '') +
     '<footer class="quote-page-end">' + bottomHtml +
     (totalPages > 1 ? '<div class="a4-foot-note"><span>' + esc(ctx.quoteNo) + '</span><span>หน้า ' + pageNo + ' / ' + totalPages + '</span></div>' : '') +
     '</footer></div>';
+}
+
+function splitQuotePrintRow(row, fits) {
+  var parts = syySplitPrintText(row.text, function(head) {
+    return fits(Object.assign({}, row, {text: head}));
+  });
+  return parts && [Object.assign({}, row, {text: parts[0]}), Object.assign({}, row, {text: parts[1], continuation: true})];
 }
 
 function printQuotation(docId) {
@@ -1014,12 +1001,22 @@ function printQuotation(docId) {
       Tax_ID:quote.customerTaxId, Branch:quote.customerBranch},
     t: quote, quoteNo: quote.quoteNo, quoteDateTxt: thaiDateLong(quote.quoteDate),
     validUntilTxt: thaiDateLong(quote.validUntil||addCalendarDays(quote.quoteDate,quote.validDays||15)),
-    vehicleNote: quote.vehicleNote, customerPo: quote.customerPo, note: quote.note, sellerInfo: sellerInfo
+    vehicleNote: quote.vehicleNote, customerPo: quote.customerPo, sellerInfo: sellerInfo
   };
-  var host=document.getElementById('printArea');
-  syyPrintPages(quote.items||[], QT_ROWS_PER_PAGE, function(items,page,total,last,offset){
-    return buildQuotePage(ctx,items,page,total,last,offset);
-  }, host);
+  var rows = (quote.items || []).map(function(row, index) {
+    var code = (row.productCode || '') + (row.partNumber ? ' · P/N ' + row.partNumber : '');
+    return {
+      printLine: index + 1,
+      text: [row.productName, code].filter(Boolean).join('\n'),
+      qty: row.qty,
+      unitPrice: row.unitPrice
+    };
+  });
+  if (quote.note) rows.push({isNote: true, text: quote.note});
+  var host = document.getElementById('printArea');
+  syyPrintPages(rows, QT_ROWS_PER_PAGE, function(items, page, total, last) {
+    return buildQuotePage(ctx, items, page, total, last);
+  }, host, splitQuotePrintRow);
   document.body.classList.add('quote-printing');
   window.print();
 }
