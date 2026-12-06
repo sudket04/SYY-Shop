@@ -153,12 +153,15 @@ test('Overview detects an old weekly trigger coexisting with the new daily trigg
   const s=fresh(),daily={getHandlerFunction:()=> 'dailyBackupJob_'},weekly={getHandlerFunction:()=> 'weeklyBackupJob_'},other={getHandlerFunction:()=> 'unrelated'};
   s.c.ScriptApp.getProjectTriggers=()=>[daily,weekly,other];let overview=s.c.getBackupOverview_();assert.equal(overview.schedule.enabled,false);assert.equal(overview.schedule.duplicate,true);
   s.c.ScriptApp.getProjectTriggers=()=>[daily,other];overview=s.c.getBackupOverview_();assert.equal(overview.schedule.enabled,true);assert.equal(overview.schedule.duplicate,false);assert.equal(s.calls.length,0);
+  s.c.listBackupFiles_=()=>{throw Error('Status polling should not scan Drive history');};
+  const status=s.c.getBackupOverview_({statusOnly:true});
+  assert.equal(status.schedule.enabled,true);assert(!('files' in status));assert.equal(s.calls.length,0);
 });
 
 function continuations(s){
  const triggers=[],other={getHandlerFunction:()=> 'unrelated',getUniqueId:()=> 'other'};triggers.push(other);let seq=0;
  s.c.ScriptApp.getProjectTriggers=()=>triggers.slice();s.c.ScriptApp.deleteTrigger=t=>{const i=triggers.indexOf(t);if(i>=0)triggers.splice(i,1);};
- s.c.ScriptApp.newTrigger=handler=>{const builder={timeBased:()=>builder,after(ms){assert.equal(ms,60000);return builder;},create(){const id='resume-'+(++seq),t={getHandlerFunction:()=>handler,getUniqueId:()=>id};triggers.push(t);return t;}};return builder;};
+  s.c.ScriptApp.newTrigger=handler=>{let delay;const builder={timeBased:()=>builder,after(ms){assert([60000,120000,240000].includes(ms));delay=ms;return builder;},create(){const id='resume-'+(++seq),t={getHandlerFunction:()=>handler,getUniqueId:()=>id,delay};triggers.push(t);return t;}};return builder;};
  s.triggers=triggers;return s;
 }
 function resumable(){
@@ -207,10 +210,38 @@ test('legacy capture checkpoint without a discovery queue resumes with the same 
  saved.capture.queue=saved.capture.queue.concat(s.c.backupCollectionIds_(saved.capture.discovery.map(p=>p.path),saved.context.readTime,s.c.Date.now()));delete saved.capture.discovery;delete saved.context.reuseSnapshot;delete job.phase;job.checkpoint=s.c.backupWriteJson_(run,'legacy-checkpoint.json',saved);s.props.SYY_BACKUP_PENDING_V3=JSON.stringify(job);
  let result=s.c.backupNow_(),n=0;while(result.pending){result=s.c.continueBackupJob_();assert(++n<20);}assert.equal(Object.keys(materialize(s,result).documents).length,9);assert.equal(s.calls.filter(x=>x.url.includes('/Data?')).length,3);assert.equal(s.commits.length,0);
 });
-test('slow retention stops with a warning without deleting versions or invalidating a completed backup',()=>{
- const s=fresh();s.c.pageSize=1;for(let i=0;i<7;i++)s.put('Data/P'+i,{Name:'Data'});const full=run(s),state=s.props.SYY_BACKUP_STATE_V3,readers=[];
- for(const file of s.files.values())if(file.name.startsWith('part-')){const get=file.getBlob;readers.push([file,get]);file.getBlob=()=>{s.advance(60000);return get();};}
- const warnings=s.c.cleanupOldBackups_(s.c.backupProjectFolder_(),s.c.Date.now());assert(warnings.some(x=>x.includes('เวลา')));assert.equal(s.folders.get(full.folderId).trashed,false);assert.equal(s.props.SYY_BACKUP_STATE_V3,state);readers.forEach(([file,get])=>file.getBlob=get);assert.equal(materialize(s,full).manifest.complete,true);assert.equal(s.commits.length,0);
+test('retention checkpoints slow Drive verification and eventually keeps four verified Full generations',()=>{
+  const s=continuations(fresh());s.c.pageSize=1;
+  for(let i=0;i<7;i++)s.put('Data/P'+i,{Name:'Data'});
+  const generations=[];
+  for(let i=0;i<6;i++){
+    s.advance();
+    const full=s.c.backupAllDataToBackup_('full',false,undefined,false,{deferRetention:true});
+    assert(full.success);generations.push(full);
+  }
+  const state=s.props.SYY_BACKUP_STATE_V3,reads=s.calls.length;
+  s.c.BACKUP_SLICE_MS=25000;
+  let aclChecks=0;
+  const oldest=s.folders.get(generations[0].folderId);
+  for(let i=0;i<12;i++){
+    const file=oldest.createFile('acl-fixture-'+i+'.txt','Fixture','text/plain');
+    file.getSharingAccess=()=>{aclChecks++;s.advance(6000);return 'PRIVATE';};
+  }
+  for(const file of s.files.values())if(file.name.startsWith('part-')){
+    const get=file.getBlob;file.getBlob=()=>{s.advance(6000);return get();};
+  }
+  const warnings=s.c.cleanupOldBackups_(s.c.backupProjectFolder_(),s.c.Date.now());
+  assert(warnings.some(warning=>warning.includes('เป็นช่วง')));
+  assert(s.c.backupRetentionJob_());
+  assert(generations.every(full=>!s.folders.get(full.folderId).trashed));
+  let result,n=0;
+  do{result=s.c.continueBackupJob_();assert(++n<30);}while(result.pending);
+  assert.equal(s.c.backupRetentionJob_(),null);
+  assert(generations.slice(0,2).every(full=>s.folders.get(full.folderId).trashed));
+  assert(generations.slice(2).every(full=>!s.folders.get(full.folderId).trashed));
+  assert.equal(aclChecks,12);
+  assert(![...s.files.values()].some(file=>file.name.startsWith('retention-checkpoint-')&&!file.trashed));
+  assert.equal(s.props.SYY_BACKUP_STATE_V3,state);assert.equal(s.calls.length,reads);assert.equal(s.commits.length,0);
 });
 test('large backup checkpoints and continues one snapshot without publishing partial manifests or rereading completed pages',()=>{
  const s=resumable();for(let i=0;i<15;i++)s.put('Data/P'+String(i).padStart(2,'0'),{Name:'Original '+i});s.put('constructor/toString',{Name:'prototype-safe'});
@@ -233,19 +264,42 @@ test('incremental continuation preserves deletions and changed rows across page 
  s.docs.delete('Data/P0');s.put('Data/P1',{Name:'Changed'});s.put('New/N1',{Name:'New'});s.c.BACKUP_SLICE_MS=25000;let r=s.c.backupAllDataToBackup_('incremental'),n=0;while(r.pending){r=s.c.continueBackupJob_();if(++n>20)throw Error('did not finish');}
  const data=materialize(s,r);assert(!data.documents['Data/P0']);assert.equal(data.documents['Data/P1'].fields.Name.stringValue,'Changed');assert(data.documents['New/N1']);assert.equal(r.deleted,1);assert.equal(r.written,2);assert.equal(s.commits.length,0);
 });
-test('transient page failure retains the checkpoint for manual resume; expired and corrupt snapshots never publish',()=>{
+test('transient page failure queues a retry; expired and corrupt snapshots never publish',()=>{
  for(const mode of ['network','expired','corrupt']){const s=resumable();for(let i=0;i<9;i++)s.put('Data/P'+i,{Name:'Data'});const first=s.c.backupNow_();assert(first.pending);const pointer=s.props.SYY_BACKUP_PENDING_V3,job=JSON.parse(pointer);
   if(mode==='network'){s.c.BACKUP_SLICE_MS=180000;s.c.failRequest=url=>url.includes('showMissing')?503:0;}
   if(mode==='expired')s.c.BACKUP_SNAPSHOT_MAX_AGE_MS=-1;
   if(mode==='corrupt')s.files.get(job.checkpoint.id).blob={getBytes:()=>[1],getDataAsString:()=> '{}'};
   const failed=s.c.backupNow_();assert.equal(failed.success,false,mode);assert.equal(s.props.SYY_BACKUP_STATE_V3,undefined);assert.equal(s.c.listBackupFiles_().length,0);
-  if(mode==='network'){assert(failed.needsResume);assert(s.props.SYY_BACKUP_PENDING_V3);s.c.failRequest=null;let r=failed,n=0;while(r.pending){r=s.c.backupNow_();if(++n>20)throw Error('did not finish');}assert.equal(r.success,true);}
+   if(mode==='network'){assert.equal(failed.needsResume,false);assert(s.c.backupPendingJob_().retrying);s.c.failRequest=null;let r=failed,n=0;while(r.pending){r=s.c.continueBackupJob_();if(++n>20)throw Error('did not finish');}assert.equal(r.success,true);}
   else assert.equal(s.props.SYY_BACKUP_PENDING_V3,undefined);
  }
 });
-test('continuation scheduling failure preserves the last completed backup and never changes DB or the daily trigger',()=>{
+test('continuation scheduling failure preserves both the new checkpoint and the last completed backup',()=>{
  const s=resumable();s.c.BACKUP_SLICE_MS=180000;s.seed();const full=s.c.backupNow_();assert.equal(full.success,true);const state=s.props.SYY_BACKUP_STATE_V3;s.c.BACKUP_SLICE_MS=1;s.c.ScriptApp.newTrigger=()=>{throw Error('trigger quota');};
- const failed=s.c.backupNow_();assert.equal(failed.success,false);assert.match(failed.errors.join(' '),/trigger quota/);assert.equal(s.props.SYY_BACKUP_STATE_V3,state);assert.equal(s.props.SYY_BACKUP_PENDING_V3,undefined);assert.equal(s.folders.get(full.folderId).trashed,false);assert.equal(s.commits.length,0);
+  const failed=s.c.backupNow_();assert.equal(failed.success,false);assert(failed.needsResume);assert.match(failed.errors.join(' '),/trigger quota/);assert.equal(s.props.SYY_BACKUP_STATE_V3,state);
+  const paused=s.c.backupPendingJob_();assert(paused);assert.equal(s.folders.get(paused.folderId).trashed,false);assert.equal(s.folders.get(full.folderId).trashed,false);assert.equal(s.commits.length,0);
+});
+
+test('a temporary Drive server error retries at most three times using the same checkpoint and no Firestore write',()=>{
+  const s=resumable();for(let i=0;i<9;i++)s.put('Data/P'+i,{Name:'Data'});
+  assert(s.c.backupNow_().pending);
+  const job=s.c.backupPendingJob_(),file=s.files.get(job.checkpoint.id),realGet=file.getBlob;
+  file.getBlob=()=>{throw Error('ขออภัย มีข้อผิดพลาดของเซิร์ฟเวอร์เกิดขึ้น โปรดรอสักครู่แล้วลองอีกครั้ง');};
+  for(const delay of [60000,120000,240000]){
+    assert.throws(()=>s.c.continueBackupJob_(),/Backup ต่อไม่สำเร็จ/);
+    assert.equal(s.triggers.find(trigger=>trigger.delay).delay,delay);
+    assert.equal(s.c.backupPendingJob_().checkpoint.id,job.checkpoint.id);
+  }
+  const scheduled=s.triggers.find(trigger=>trigger.delay);
+  assert.throws(()=>s.c.continueBackupJob_(),/Backup ต่อไม่สำเร็จ/);
+  assert.equal(s.triggers.find(trigger=>trigger.delay),scheduled);
+  assert.equal(s.c.backupPendingJob_().retrying,false);
+  file.getBlob=realGet;
+  let result=s.c.backupNow_(),n=0;
+  while(result.pending){result=s.c.continueBackupJob_();assert(++n<20);}
+  assert(result.success);
+  assert(![...s.files.values()].some(f=>f.name.startsWith('checkpoint-')&&!f.trashed));
+  assert.equal(s.commits.length,0);
 });
 
 test('manual completion of a scheduled backup finalizes the daily delta and does not scan again',()=>{
@@ -267,9 +321,42 @@ test('moved checkpoint folder cannot publish outside its original project/date h
  const failed=s.c.backupNow_();assert.equal(failed.success,false);assert.match(failed.errors.join(' '),/Checkpoint/);assert.equal(s.props.SYY_BACKUP_PENDING_V3,undefined);assert.equal(s.props.SYY_BACKUP_STATE_V3,undefined);assert.equal(s.calls.length,count);assert.equal(s.commits.length,0);
 });
 
-test('state write failure after publication preserves the completed run and clears its checkpoint to prevent duplicate manifests',()=>{
+test('state write failure after publication adopts the completed run without another DB read or manifest',()=>{
  const s=resumable();s.c.BACKUP_SLICE_MS=180000;s.seed();const full=s.c.backupNow_(),state=s.props.SYY_BACKUP_STATE_V3;for(let i=0;i<9;i++)s.put('Data/P'+i,{Name:'Data'});s.c.BACKUP_SLICE_MS=25000;let r=s.c.backupNow_();assert(r.pending);const job=JSON.parse(s.props.SYY_BACKUP_PENDING_V3),get=s.c.PropertiesService.getScriptProperties;
  s.c.PropertiesService.getScriptProperties=()=>{const p=get();return {...p,setProperty(k,v){if(k==='SYY_BACKUP_STATE_V3')throw Error('properties unavailable');return p.setProperty(k,v);}};};
  let n=0;while(r.success&&r.pending){r=s.c.backupNow_();if(++n>30)throw Error('did not finish');}
- assert.equal(r.success,false);assert.equal(s.props.SYY_BACKUP_PENDING_V3,undefined);assert.equal(s.props.SYY_BACKUP_STATE_V3,state);assert.equal(s.folders.get(job.folderId).trashed,false);assert.equal(s.folders.get(full.folderId).trashed,false);assert.equal(materialize(s,job).manifest.complete,true);assert.equal(s.commits.length,0);
+ assert.equal(r.success,false);assert(s.c.backupPendingJob_());assert.equal(s.props.SYY_BACKUP_STATE_V3,state);assert.equal(s.folders.get(job.folderId).trashed,false);assert.equal(s.folders.get(full.folderId).trashed,false);
+ const before=s.calls.length;
+ s.c.PropertiesService.getScriptProperties=get;
+ s.advance(51*60000);
+ assert(s.c.continueBackupJob_().success);
+ assert.equal(s.c.backupPendingJob_(),null);
+ assert.equal(JSON.parse(s.props.SYY_BACKUP_STATE_V3).lastFolderId,job.folderId);
+ assert.equal(s.folders.get(job.folderId).files.filter(file=>file.name==='manifest.json').length,1);
+ assert.equal(materialize(s,job).manifest.complete,true);
+ assert.equal(s.calls.length,before);assert.equal(s.commits.length,0);
+});
+
+test('lost response after creating manifest reuses the existing publication',()=>{
+  const s=resumable();for(let i=0;i<9;i++)s.put('Data/P'+i,{Name:'Data'});
+  assert(s.c.backupNow_().pending);
+  const job=s.c.backupPendingJob_(),folder=s.folders.get(job.folderId),create=folder.createFile;
+  let lost=false;
+  folder.createFile=(name,...args)=>{
+    const file=create(name,...args);
+    if(name==='manifest.json'){
+      const read=file.getBlob;
+      file.getBlob=()=>{if(!lost){lost=true;throw new Error('temporary Drive server error');}return read();};
+    }
+    return file;
+  };
+  for(let n=0;!lost&&n<20;n++){
+    try{s.c.continueBackupJob_();}catch(e){assert.match(e.message,/temporary Drive server error/);}
+  }
+  assert(lost);assert(s.c.backupPendingJob_().retrying);
+  const before=s.calls.length;
+  assert(s.c.continueBackupJob_().success);
+  assert.equal(s.c.backupPendingJob_(),null);
+  assert.equal(folder.files.filter(file=>file.name==='manifest.json').length,1);
+  assert.equal(s.calls.length,before);assert.equal(s.commits.length,0);
 });

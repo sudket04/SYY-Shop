@@ -2286,12 +2286,21 @@ var BACKUP_TIMEZONE = 'Asia/Bangkok';
 var BACKUP_MAX_RUNTIME_MS = 270000;
 var BACKUP_SLICE_MS = 180000;
 var BACKUP_JOB_KEY = 'SYY_BACKUP_PENDING_V3';
+var BACKUP_RETENTION_KEY = 'SYY_BACKUP_RETENTION_V3';
+var BACKUP_RETRY_LIMIT = 3;
 var BACKUP_SNAPSHOT_MAX_AGE_MS = 3000000;
 
 function backupEndpoint_() {return 'https://firestore.googleapis.com/v1/projects/'+PROJECT_ID+'/databases/(default)/documents';}
+function backupCheckResponse_(response,message) {
+  var status=response.getResponseCode();
+  if(status===200)return;
+  var error=new Error(message+' (HTTP '+status+')');
+  error.retryable=status===429||status>=500;
+  throw error;
+}
 function backupReadTime_() {
   var response=UrlFetchApp.fetch(backupEndpoint_()+':runQuery',{method:'post',headers:getAuthHeader_(),contentType:'application/json',payload:JSON.stringify({structuredQuery:{from:[{collectionId:'Master_Products'}],limit:1}}),muteHttpExceptions:true});
-  if(response.getResponseCode()!==200)throw new Error('เริ่มเวลา snapshot ของ Backup ไม่สำเร็จ');
+  backupCheckResponse_(response,'เริ่มเวลา snapshot ของ Backup ไม่สำเร็จ');
   var rows=JSON.parse(response.getContentText()),time=Array.isArray(rows)&&rows.length?rows[rows.length-1].readTime:'';
   if(!time||!isFinite(Date.parse(time)))throw new Error('Backup ไม่มีเวลา snapshot จาก Firestore');return time;
 }
@@ -2366,7 +2375,7 @@ function backupDiscoveryBatch_(pending,readTime,start){
   if(!part.length)return {paths:result,pending:remaining};
   var responses=UrlFetchApp.fetchAll(part.map(function(item){return {url:backupEndpoint_()+(item.path?'/'+item.path.split('/').map(encodeURIComponent).join('/'):'')+':listCollectionIds',method:'post',headers:getAuthHeader_(),contentType:'application/json',payload:JSON.stringify({pageSize:100,readTime:readTime,pageToken:item.token}),muteHttpExceptions:true};}));
   responses.forEach(function(response,i){
-    if(response.getResponseCode()!==200)throw new Error('ค้นหา Collection สำหรับ Backup ไม่สำเร็จ');
+    backupCheckResponse_(response,'ค้นหา Collection สำหรับ Backup ไม่สำเร็จ');
     var body=JSON.parse(response.getContentText()),item=part[i],seen=Object.assign(Object.create(null),item.seen);
     (body.collectionIds||[]).forEach(function(id){var path=(item.path?item.path+'/':'')+id;if(!backupPathValid_(path,false))throw new Error('Collection path ไม่ถูกต้อง');result.push(path);});
     if(body.nextPageToken){if(seen[body.nextPageToken])throw new Error('Collection pagination วนซ้ำ');seen[body.nextPageToken]=true;remaining.push({path:item.path,token:body.nextPageToken,seen:seen});}
@@ -2396,7 +2405,7 @@ function backupCapture_(run,priorIndex,readTime,start,checkpoint) {
       var current=state.current,path=current.path;
       var url=backupEndpoint_()+'/'+path.split('/').map(encodeURIComponent).join('/')+'?pageSize=100&showMissing=true&readTime='+encodeURIComponent(readTime)+(current.token?'&pageToken='+encodeURIComponent(current.token):'');
       var response=UrlFetchApp.fetch(url,{method:'get',headers:getAuthHeader_(),muteHttpExceptions:true});
-      if(response.getResponseCode()!==200)throw new Error('อ่าน Backup Collection '+path+' ไม่สำเร็จ');
+      backupCheckResponse_(response,'อ่าน Backup Collection '+path+' ไม่สำเร็จ');
       var body=JSON.parse(response.getContentText()),parents=[],upserts=[];
       (body.documents||[]).forEach(function(doc){
         var prefix='projects/'+PROJECT_ID+'/databases/(default)/documents/',docPath=String(doc.name||'').slice(prefix.length);
@@ -2473,47 +2482,95 @@ function backupPendingJob_(){
   var job=JSON.parse(raw);if(job.projectId!==PROJECT_ID||typeof job.folderId!=='string'||!job.checkpoint||!Number.isFinite(job.startedAt))throw new Error('Checkpoint ของ Backup ไม่ถูกต้อง กรุณาตรวจสอบก่อนเริ่มใหม่');return job;
 }
 function backupPendingResult_(job){return {success:true,pending:true,kind:job.kind,phase:job.phase||'capture',folderId:job.folderId,readDocuments:job.readDocuments||0,startedAt:job.startedAt,message:job.phase==='verify'?'กำลังตรวจ checksum ของ Backup ต้นทาง ระบบจะทำต่ออัตโนมัติ':'กำลังสำรองข้อมูลเป็นช่วง ระบบจะทำต่ออัตโนมัติ'};}
-function backupMarkScheduled_(result,marker){if(result.pending){var job=backupPendingJob_();if(!job)throw new Error('ไม่มี Checkpoint ของ Backup ตามตาราง');job.scheduledMarker=marker;PropertiesService.getScriptProperties().setProperty(BACKUP_JOB_KEY,JSON.stringify(job));}return result;}
 function backupContinuationTriggers_(keep){
-  if(!ScriptApp.getProjectTriggers)return;ScriptApp.getProjectTriggers().forEach(function(t){if(t.getHandlerFunction()==='continueBackupJob_'&&t.getUniqueId()!==keep)try{ScriptApp.deleteTrigger(t);}catch(e){console.error('Backup continuation cleanup',e.message);}});
+  if(!ScriptApp.getProjectTriggers)return;
+  try{
+    ScriptApp.getProjectTriggers().forEach(function(t){if(t.getHandlerFunction()==='continueBackupJob_'&&t.getUniqueId()!==keep)try{ScriptApp.deleteTrigger(t);}catch(e){console.warn('Backup continuation cleanup: '+e.message);}});
+  }catch(e){console.warn('Backup continuation inventory: '+e.message);}
+}
+function backupQueueContinuation_(delay) {
+  var trigger=ScriptApp.newTrigger('continueBackupJob_').timeBased().after(delay||60000).create();
+  backupContinuationTriggers_(trigger.getUniqueId());
+}
+function backupDiscardCheckpoint_(folder,descriptor,prefix) {
+  if(!descriptor||typeof descriptor.name!=='string'||descriptor.name.indexOf(prefix)!==0)return;
+  try{
+    var file=DriveApp.getFileById(descriptor.id);
+    if(file.getName()!==descriptor.name)return;
+    assertPrivateBackupItem_(file);backupFileInFolder_(file,folder);file.setTrashed(true);
+  }catch(e){console.warn('Backup checkpoint cleanup: '+e.message);}
+}
+function backupTransientError_(error) {
+  return error.retryable===true || (error.retryable!==false &&
+    /ข้อผิดพลาดของเซิร์ฟเวอร์|โปรดรอสักครู่แล้วลองอีกครั้ง|temporar|server error|internal error|timeout|timed out|network|rate limit|unavailable|เกินเวลาที่ปลอดภัย/i.test(error.message));
+}
+function backupPauseAfterError_(pending,error) {
+  var props=PropertiesService.getScriptProperties();
+  pending.lastError=String(error.message).slice(0,250);pending.retrying=false;
+  if(backupTransientError_(error)&&(pending.retryCount||0)<BACKUP_RETRY_LIMIT){
+    pending.retryCount=(pending.retryCount||0)+1;
+    try{
+      backupQueueContinuation_(60000*Math.pow(2,pending.retryCount-1));
+      pending.retrying=true;
+    }catch(e){console.warn('Backup retry scheduling: '+e.message);}
+  }
+  props.setProperty(BACKUP_JOB_KEY,JSON.stringify(pending));
 }
 function backupSaveJob_(run,context,capture,priorIndex,oldJob){
   var descriptor=backupWriteJson_(run,'checkpoint-'+Utilities.getUuid()+'.json',{schemaVersion:1,context:context,capture:capture,priorIndex:priorIndex});
-  var trigger=ScriptApp.newTrigger('continueBackupJob_').timeBased().after(60000).create();
-  var job={projectId:PROJECT_ID,folderId:run.getId(),checkpoint:descriptor,kind:context.kind,phase:capture.phase==='verify-base'?'verify':'capture',startedAt:context.startedAt,readDocuments:capture.read,scheduledMarker:oldJob&&oldJob.scheduledMarker||'',triggerId:trigger.getUniqueId()};
-  try{PropertiesService.getScriptProperties().setProperty(BACKUP_JOB_KEY,JSON.stringify(job));}catch(e){try{ScriptApp.deleteTrigger(trigger);}catch(ignored){}throw e;}
-  backupContinuationTriggers_(job.triggerId);return backupPendingResult_(job);
+  var props=PropertiesService.getScriptProperties();
+  var job={projectId:PROJECT_ID,folderId:run.getId(),checkpoint:descriptor,kind:context.kind,phase:capture.phase==='verify-base'?'verify':'capture',startedAt:context.startedAt,readDocuments:capture.read,scheduledMarker:oldJob&&oldJob.scheduledMarker||context.scheduledMarker||''};
+  props.setProperty(BACKUP_JOB_KEY,JSON.stringify(job));
+  if(oldJob)backupDiscardCheckpoint_(run,oldJob.checkpoint,'checkpoint-');
+  try{backupQueueContinuation_();return backupPendingResult_(job);}
+  catch(e){
+    job.lastError='ตั้งรอบทำต่อไม่สำเร็จ: '+e.message;
+    try{props.setProperty(BACKUP_JOB_KEY,JSON.stringify(job));}catch(ignored){}
+    return {success:false,pending:true,needsResume:true,kind:job.kind,folderId:job.folderId,errors:[job.lastError]};
+  }
 }
 function backupResume_(job){
   var start=Date.now(),result=backupAllDataToBackup_(job?job.kind:'full',false,start,true,{deferRetention:!!(job&&job.scheduledMarker)});
   if(result.success&&!result.pending&&job&&job.scheduledMarker){
-    if(result.kind==='full'){var delta=backupAllDataToBackup_('incremental',true,start,false,{cleanupAfter:true});if(!delta.success)return {success:false,errors:['Full สำเร็จ แต่ Daily Incremental ไม่สำเร็จ: '+delta.errors.join('; ')],full:result};if(delta.pending)return backupMarkScheduled_(delta,job.scheduledMarker);if(delta.warnings&&delta.warnings.length)result.warnings=(result.warnings||[]).concat(delta.warnings);}
+    if(result.kind==='full'){var delta=backupAllDataToBackup_('incremental',true,start,false,{cleanupAfter:true,scheduledMarker:job.scheduledMarker});if(!delta.success)return Object.assign({},delta,{errors:['Full สำเร็จ แต่ Daily Incremental ไม่สำเร็จ: '+delta.errors.join('; ')],full:result});if(delta.pending)return delta;if(delta.warnings&&delta.warnings.length)result.warnings=(result.warnings||[]).concat(delta.warnings);}
     PropertiesService.getScriptProperties().setProperty('SYY_BACKUP_LAST_DAY',job.scheduledMarker);
   }
   return result;
 }
 function continueBackupJob_(){
-  var job=backupPendingJob_();if(!job){backupContinuationTriggers_('');return {success:true,skipped:true};}
-  var result=backupResume_(job);if(!result.success)throw new Error('Backup ต่อไม่สำเร็จ: '+result.errors.join('; '));return result;
+  var job=backupPendingJob_();if(!job){
+    if(backupRetentionJob_())return backupContinueRetention_();
+    backupContinuationTriggers_('');return {success:true,skipped:true};
+  }
+  var result=backupResume_(job);
+  if(!result.success){
+    if(result.errors.some(function(error){return error==='มี Backup อีกงานกำลังทำงานอยู่';})){
+      backupQueueContinuation_();return backupPendingResult_(job);
+    }
+    throw new Error('Backup ต่อไม่สำเร็จ: '+result.errors.join('; '));
+  }
+  return result;
 }
 function backupAllDataToBackup_(kind,reuseSnapshot,jobStart,resume,workflow) {
-  kind=kind||'full';var result={success:false,collections:{},errors:[]},run=null,published=false,lock=LockService.getUserLock(),start=jobStart===undefined?Date.now():jobStart;
+  kind=kind||'full';var result={success:false,collections:{},errors:[]},run=null,published=false,trustedRun=false,lock=LockService.getUserLock(),start=jobStart===undefined?Date.now():jobStart;
   if(!lock.tryLock(100)){result.errors.push('มี Backup อีกงานกำลังทำงานอยู่');return result;}
   try{
-    var pending=backupPendingJob_(),context=null,captureState={},priorIndex=null,properties,readTime,project,previous=null,previousFolder=null,baseFullId='',group=null,day,probeReads=0;workflow=workflow||{};
+    var pending=backupPendingJob_(),context=null,captureState={},priorIndex=null,properties,readTime,project,previous=null,previousFolder=null,baseFullId='',group=null,day,probeReads=0,manifestExists=false;workflow=workflow||{};
     if(pending&&!resume)return backupPendingResult_(pending);
     if(pending){
       run=DriveApp.getFolderById(pending.folderId);assertPrivateBackupFolder_(run);
       var saved=backupReadJson_(pending.checkpoint,run);context=saved.context;
       var verifying=saved.capture&&saved.capture.phase==='verify-base';
       if(saved.schemaVersion!==1||!context||context.projectId!==PROJECT_ID||context.folderId!==run.getId()||context.startedAt!==pending.startedAt||['full','incremental'].indexOf(context.kind)<0||!verifying&&!isFinite(Date.parse(context.readTime))||!saved.capture||!Array.isArray(saved.capture.queue))throw new Error('Checkpoint ของ Backup ไม่ครบถ้วน');
-      if(!verifying&&Date.now()-Date.parse(context.readTime)>BACKUP_SNAPSHOT_MAX_AGE_MS)throw new Error('Snapshot ของ Backup หมดเวลา กรุณาเริ่ม Backup ใหม่');
       project=backupProjectFolder_();if(project.getId()!==context.projectFolderId)throw new Error('โฟลเดอร์ปลายทางเปลี่ยนระหว่าง Backup');
       var dateParent=backupParentFolder_(run),typeParent=backupParentFolder_(dateParent),runProject;
       if(dateParent.getName()!==context.day)throw new Error('Checkpoint ของ Backup อยู่ผิดวันที่');
       if(context.kind==='full'){if(typeParent.getName()!=='Full'||context.baseFullId!==run.getId())throw new Error('Checkpoint ของ Full Backup อยู่ผิดโฟลเดอร์');runProject=backupParentFolder_(typeParent);}
       else{if(typeParent.getId()!==context.groupId||typeParent.getName()!==context.baseFullId)throw new Error('Checkpoint ของ Incremental Backup อยู่ผิดรุ่น');var incrementalParent=backupParentFolder_(typeParent);if(incrementalParent.getName()!=='Incremental')throw new Error('Checkpoint ของ Backup อยู่ผิดโฟลเดอร์');runProject=backupParentFolder_(incrementalParent);}
       if(runProject.getId()!==project.getId())throw new Error('Checkpoint ของ Backup อยู่ผิดโปรเจกต์');
+      trustedRun=true;
+      manifestExists=run.getFilesByName('manifest.json').hasNext();
+      if(!manifestExists&&!verifying&&Date.now()-Date.parse(context.readTime)>BACKUP_SNAPSHOT_MAX_AGE_MS)throw new Error('Snapshot ของ Backup หมดเวลา กรุณาเริ่ม Backup ใหม่');
       kind=context.kind;properties=context.properties;readTime=context.readTime;priorIndex=saved.priorIndex;captureState=saved.capture;previous=context.previous;baseFullId=context.baseFullId;group=context.groupId?DriveApp.getFolderById(context.groupId):null;day=context.day;
       reuseSnapshot=!!context.reuseSnapshot;
     }else{
@@ -2527,8 +2584,21 @@ function backupAllDataToBackup_(kind,reuseSnapshot,jobStart,resume,workflow) {
     if(kind==='full'){run=backupChildFolder_(backupChildFolder_(project,'Full'),day).createFolder('full_'+suffix);baseFullId=run.getId();}
     else{baseFullId=previous.baseFullId;group=backupChildFolder_(backupChildFolder_(project,'Incremental'),baseFullId);run=backupChildFolder_(group,day).createFolder('incremental_'+suffix);}
     assertPrivateBackupFolder_(run);
-    context={projectId:PROJECT_ID,projectFolderId:project.getId(),folderId:run.getId(),kind:kind,readTime:readTime,startedAt:Date.now(),properties:properties,previous:previous,baseFullId:baseFullId,groupId:group?group.getId():'',day:day,reuseSnapshot:!!reuseSnapshot,deferRetention:!!workflow.deferRetention,cleanupAfter:!!workflow.cleanupAfter};
+    trustedRun=true;
+    context={projectId:PROJECT_ID,projectFolderId:project.getId(),folderId:run.getId(),kind:kind,readTime:readTime,startedAt:Date.now(),properties:properties,previous:previous,baseFullId:baseFullId,groupId:group?group.getId():'',day:day,reuseSnapshot:!!reuseSnapshot,deferRetention:!!workflow.deferRetention,cleanupAfter:!!workflow.cleanupAfter,scheduledMarker:workflow.scheduledMarker||''};
     }
+    var m,descriptor;
+    if(manifestExists){
+      // The Drive write may have succeeded before the previous execution lost its reply.
+      published=true;
+      m=backupManifest_(run);
+      if(m.kind!==kind||m.baseFullId!==baseFullId||m.previousId!==(previous?previous.folderId:'')||
+        (readTime&&m.readTime!==readTime)||(reuseSnapshot&&previous&&m.readTime!==previous.readTime))throw new Error('Checkpoint ไม่ตรงกับ Backup ที่เผยแพร่แล้ว');
+      backupIndex_(run,m);
+      backupReadJson_(m.scriptProperties,run);
+      var existing=backupSingleFile_(run,'manifest.json');
+      descriptor={id:existing.getId(),bytes:existing.getSize()};
+    } else {
     if(captureState.phase==='verify-base'){
       if(!previous)throw new Error('Checkpoint ไม่มี Backup ต้นทาง');
       var checked=backupVerifyBase_(previous.folderId,PROJECT_ID,start,captureState.verification);
@@ -2542,42 +2612,145 @@ function backupAllDataToBackup_(kind,reuseSnapshot,jobStart,resume,workflow) {
     if(capture.pending)return backupSaveJob_(run,context,capture.state,priorIndex,pending);
     if(capture.requiresAuthKey&&!properties.AUTH_MASTER_KEY)throw new Error('Backup ไม่มีคีย์สำหรับกู้คืน TOTP');
     if(backupJsonDigest_(properties)!==backupJsonDigest_(backupScriptProperties_()))throw new Error('Script Properties เปลี่ยนระหว่าง Backup กรุณาลองใหม่');
-    var m={schemaVersion:3,complete:true,projectId:PROJECT_ID,projectFolderId:project.getId(),databaseId:'(default)',kind:kind,folderId:run.getId(),baseFullId:baseFullId,previousId:previous?previous.folderId:'',incrementalGroupId:group?group.getId():'',backupDay:day,backupDate:new Date().toISOString(),readTime:readTime,imagesIncluded:false,collections:capture.collections,parts:capture.parts,written:capture.written,deleted:capture.deleted,readDocuments:capture.read,
+    m={schemaVersion:3,complete:true,projectId:PROJECT_ID,projectFolderId:project.getId(),databaseId:'(default)',kind:kind,folderId:run.getId(),baseFullId:baseFullId,previousId:previous?previous.folderId:'',incrementalGroupId:group?group.getId():'',backupDay:day,backupDate:new Date().toISOString(),readTime:readTime,imagesIncluded:false,collections:capture.collections,parts:capture.parts,written:capture.written,deleted:capture.deleted,readDocuments:capture.read,
       index:backupWriteJson_(run,'index.json',capture.index),scriptProperties:backupWriteJson_(run,'script-properties.json',properties)};
     backupCheckDeadline_(start);
-    m.digest=backupJsonDigest_(m);var descriptor=backupWriteJson_(run,'manifest.json',m);published=true;
+    m.digest=backupJsonDigest_(m);
+    published=true;
+    descriptor=backupWriteJson_(run,'manifest.json',m);
+    }
     PropertiesService.getScriptProperties().setProperty(BACKUP_STATE_KEY,JSON.stringify({projectId:PROJECT_ID,projectFolderId:project.getId(),lastFolderId:run.getId(),baseFullId:baseFullId}));
-    if(pending){PropertiesService.getScriptProperties().deleteProperty(BACKUP_JOB_KEY);backupContinuationTriggers_('');}
+    if(pending){PropertiesService.getScriptProperties().deleteProperty(BACKUP_JOB_KEY);backupContinuationTriggers_('');backupDiscardCheckpoint_(run,pending.checkpoint,'checkpoint-');}
     result.success=true;result.kind=kind;result.folderId=run.getId();result.fileId=descriptor.id;result.fileName=run.getName();result.url=run.getUrl();result.written=m.written;result.deleted=m.deleted;result.readDocuments=m.readDocuments;result.snapshotProbeReads=probeReads;result.fileSizeKB=Math.round((m.parts.reduce(function(n,p){return n+p.bytes;},0)+m.index.bytes+m.scriptProperties.bytes+descriptor.bytes)/1024);
     m.collections.forEach(function(c){result.collections[c.path]=c.count;});
-    if((kind==='full'&&!context.deferRetention)||(kind!=='full'&&context.cleanupAfter))result.warnings=cleanupOldBackups_(project,start);
+    console.log('Backup published '+JSON.stringify({kind:kind,day:day,documents:m.readDocuments,written:m.written,deleted:m.deleted}));
+    if((kind==='full'&&!context.deferRetention)||(kind!=='full'&&(context.cleanupAfter||backupRetentionJob_())))result.warnings=cleanupOldBackups_(project,start);
   }catch(e){result.errors.push(e.message);
-    var resumable=pending&&run&&!published&&!/Checkpoint|Snapshot.*หมดเวลา|โฟลเดอร์ปลายทางเปลี่ยน|checksum|Script Properties เปลี่ยน|ส่วนตัว|ผิดโปรเจกต์/.test(e.message);
-    if(resumable){result.pending=true;result.needsResume=true;result.folderId=run.getId();pending.lastError=String(e.message).slice(0,250);try{PropertiesService.getScriptProperties().setProperty(BACKUP_JOB_KEY,JSON.stringify(pending));}catch(ignored){}}
-    else{if(pending&&run)try{PropertiesService.getScriptProperties().deleteProperty(BACKUP_JOB_KEY);backupContinuationTriggers_('');}catch(ignored){}if(run&&!published){try{run.setTrashed(true);}catch(ignore){}}}
+    var resumable=pending&&run&&(!published||backupTransientError_(e))&&!/Checkpoint|Snapshot.*หมดเวลา|โฟลเดอร์ปลายทางเปลี่ยน|checksum|Script Properties เปลี่ยน|ส่วนตัว|ผิดโปรเจกต์/.test(e.message);
+    if(resumable){result.pending=true;result.folderId=run.getId();try{backupPauseAfterError_(pending,e);}catch(ignored){}result.needsResume=!pending.retrying;}
+    else{if(pending&&run)try{PropertiesService.getScriptProperties().deleteProperty(BACKUP_JOB_KEY);backupContinuationTriggers_('');}catch(ignored){}if(trustedRun&&!published){try{run.setTrashed(true);}catch(ignore){}}}
   }
   finally{lock.releaseLock();}return result;
 }
-function backupAssertTreePrivate_(folder,start) {
-  start=start===undefined?Date.now():start;backupCheckDeadline_(start);assertPrivateBackupFolder_(folder);var files=folder.getFiles();while(files.hasNext()){backupCheckDeadline_(start);assertPrivateBackupItem_(files.next());}var children=folder.getFolders();while(children.hasNext())backupAssertTreePrivate_(children.next(),start);
+function backupAssertTreePrivate_(roots,start,cursor) {
+  cursor=cursor||{pending:roots.map(function(folder){return folder.getId();}),phase:'files',token:''};
+  while(cursor.pending.length&&Date.now()-start<BACKUP_SLICE_MS){
+    var folder=DriveApp.getFolderById(cursor.pending[0]);assertPrivateBackupFolder_(folder);
+    if(cursor.phase==='files'){
+      var files=cursor.token?DriveApp.continueFileIterator(cursor.token):folder.getFiles();
+      while(files.hasNext()){
+        if(Date.now()-start>=BACKUP_SLICE_MS){cursor.token=files.getContinuationToken();return cursor;}
+        assertPrivateBackupItem_(files.next());
+      }
+      cursor.phase='folders';cursor.token='';
+    }
+    var children=cursor.token?DriveApp.continueFolderIterator(cursor.token):folder.getFolders();
+    while(children.hasNext()){
+      if(Date.now()-start>=BACKUP_SLICE_MS){cursor.token=children.getContinuationToken();return cursor;}
+      cursor.pending.push(children.next().getId());
+    }
+    cursor.pending.shift();cursor.phase='files';cursor.token='';
+  }
+  return cursor;
 }
 function backupDateRunFolders_(typeFolder) {
   var result=[],dates=typeFolder.getFolders();while(dates.hasNext()){var date=dates.next();if(!/^\d{4}-\d{2}-\d{2}$/.test(date.getName()))continue;assertPrivateBackupFolder_(date);var runs=date.getFolders();while(runs.hasNext())result.push(runs.next());}return result;
 }
+function backupRetentionJob_() {
+  var value=PropertiesService.getScriptProperties().getProperty(BACKUP_RETENTION_KEY);
+  if(!value)return null;
+  try{
+    var job=JSON.parse(value);
+    return job&&typeof job.projectFolderId==='string'&&job.checkpoint?job:null;
+  }catch(e){console.warn('Backup retention checkpoint pointer: '+e.message);return null;}
+}
+function backupContinueRetention_() {
+  var lock=LockService.getUserLock();
+  if(!lock.tryLock(100)){
+    backupQueueContinuation_();
+    return {success:true,pending:true};
+  }
+  try{
+    var warnings=cleanupOldBackups_(backupProjectFolder_(),Date.now());
+    return {success:true,pending:!!backupRetentionJob_(),warnings:warnings};
+  }finally{lock.releaseLock();}
+}
 function cleanupOldBackups_(project,start) {
   start=start===undefined?Date.now():start;
+  var props=PropertiesService.getScriptProperties(),job=backupRetentionJob_(),state=null;
+  if(job&&job.projectFolderId!==project.getId())job=null;
+  function save(message,delay){
+    if(!state)return [message];
+    var descriptor=backupWriteJson_(project,'retention-checkpoint-'+Utilities.getUuid()+'.json',state);
+    props.setProperty(BACKUP_RETENTION_KEY,JSON.stringify({projectFolderId:project.getId(),checkpoint:descriptor}));
+    if(job)backupDiscardCheckpoint_(project,job.checkpoint,'retention-checkpoint-');
+    try{backupQueueContinuation_(delay);}
+    catch(e){console.warn('Backup retention scheduling: '+e.message);return [message+' · จะตรวจต่อในรอบ Backup ถัดไป'];}
+    return [message];
+  }
+  function finish(){
+    if(!job)return;
+    props.deleteProperty(BACKUP_RETENTION_KEY);backupDiscardCheckpoint_(project,job.checkpoint,'retention-checkpoint-');backupContinuationTriggers_('');
+  }
   try{
-    var full=backupChildFolder_(project,'Full'),list=[];
-    backupDateRunFolders_(full).forEach(function(folder){backupCheckDeadline_(start);if(folder.getName().indexOf('full_')!==0)return;try{var m=readFolderBackup_(folder.getId(),PROJECT_ID,start).manifest;if(m.kind==='full')list.push({folder:folder,m:m});}catch(ignore){}});
-    backupCheckDeadline_(start);list.sort(function(a,b){return Date.parse(b.m.backupDate)-Date.parse(a.m.backupDate);});
-    var increments=backupChildFolder_(project,'Incremental');
-    list.slice(BACKUP_KEEP_COUNT).forEach(function(item){
-      backupCheckDeadline_(start);
-      backupAssertTreePrivate_(item.folder,start);var groups=increments.getFoldersByName(item.folder.getId()),owned=[];while(groups.hasNext()){var group=groups.next();backupAssertTreePrivate_(group,start);owned.push(group);}
-      owned.forEach(function(group){group.setTrashed(true);});var date=backupParentFolder_(item.folder);item.folder.setTrashed(true);if(!date.getFolders().hasNext()&&!date.getFiles().hasNext())date.setTrashed(true);
-    });
+    var active=backupState_(),base=active&&active.projectFolderId===project.getId()?active.baseFullId:'';
+    if(job)state=backupReadJson_(job.checkpoint,project);
+    if(!state||state.base!==base){
+      var list=backupDateRunFolders_(backupChildFolder_(project,'Full')).filter(function(folder){return folder.getName().indexOf('full_')===0;});
+      if(list.length<=BACKUP_KEEP_COUNT){finish();return [];}
+      var candidates=list.map(function(folder){return {id:folder.getId(),created:folder.getDateCreated().getTime()};});
+      candidates.sort(function(a,b){return b.created-a.created;});
+      state={base:base,candidates:candidates.map(function(item){return item.id;}),next:0,kept:[],verification:null,retire:null};
+    }
+    var pendingMessage='กำลังตรวจ Full Backup และจำกัดจำนวนรุ่นต่อเป็นช่วง';
+    while(state.next<state.candidates.length){
+      if(Date.now()-start>=BACKUP_SLICE_MS)return save(pendingMessage);
+      var id=state.candidates[state.next];
+      if(!state.retire){
+        var checked;
+        try{checked=backupVerifyBase_(id,PROJECT_ID,start,state.verification);}
+        catch(e){
+          state.verification=null;
+          if(backupTransientError_(e))throw e;
+          // Keep damaged or moved folders. They do not qualify as a retained Full.
+          state.next++;continue;
+        }
+        if(checked.pending){state.verification=checked.state;return save(pendingMessage);}
+        state.verification=null;
+        if(checked.manifest.kind!=='full'||checked.manifest.projectFolderId!==project.getId()){state.next++;continue;}
+        if(state.kept.length<BACKUP_KEEP_COUNT){state.kept.push({id:id,digest:checked.manifest.digest});state.next++;continue;}
+        if(id===base){state.next++;continue;}
+        state.retire={id:id,digest:checked.manifest.digest};
+      }
+      if(Date.now()-start>=BACKUP_SLICE_MS)return save(pendingMessage);
+      var folder=DriveApp.getFolderById(state.retire.id);
+      if(backupManifest_(folder).digest!==state.retire.digest)throw new Error('Full Backup เปลี่ยนก่อนจัดเก็บรุ่น');
+      // Recheck the retained manifests before moving any older generation to Trash.
+      state.kept.forEach(function(entry){
+        if(backupManifest_(DriveApp.getFolderById(entry.id)).digest!==entry.digest)throw new Error('Full Backup รุ่นที่จะเก็บไว้เปลี่ยน กรุณาตรวจสอบ');
+      });
+      var groups=backupChildFolder_(project,'Incremental').getFoldersByName(state.retire.id),group=groups.hasNext()?groups.next():null;
+      if(groups.hasNext())throw new Error('พบโฟลเดอร์ Incremental ของ Full รุ่นเดียวกันซ้ำ');
+      var groupId=group?group.getId():'';
+      if(state.retire.groupId!==groupId){state.retire.groupId=groupId;state.retire.acl=null;}
+      state.retire.acl=backupAssertTreePrivate_(group?[folder,group]:[folder],start,state.retire.acl);
+      if(state.retire.acl.pending.length||Date.now()-start>=BACKUP_SLICE_MS)return save(pendingMessage);
+      if(group){assertPrivateBackupFolder_(group);group.setTrashed(true);}
+      var date=backupParentFolder_(folder);folder.setTrashed(true);
+      if(!date.getFolders().hasNext()&&!date.getFiles().hasNext())date.setTrashed(true);
+      state.retire=null;state.next++;
+    }
+    finish();
     return [];
-  }catch(e){var warning='Backup สำเร็จ แต่จำกัดจำนวนรุ่นไม่สำเร็จ: '+e.message;console.error(warning);return [warning];}
+  }catch(e){
+    var warning='Backup สำเร็จ แต่การจำกัดจำนวนรุ่นยังไม่เสร็จ: '+e.message;
+    console.warn(warning);
+    // No short retry loop for permanent errors; a later Backup can resume with fresh Drive state.
+    if(state&&backupTransientError_(e)&&Date.now()-start>=BACKUP_SLICE_MS){
+      try{return save(warning);}catch(ignored){}
+    }
+    return [warning];
+  }
 }
 function backupNow_() {return backupResume_(backupPendingJob_());}
 function weeklyBackupJob_() {var result=backupAllDataToBackup_('full');if(!result.success)throw new Error('Full Backup ไม่สำเร็จ: '+result.errors.join('; '));return result;}
@@ -2593,10 +2766,10 @@ function dailyBackupJob_() {
     if(resumed.pending||resumed.success&&pending.scheduledMarker===marker)return resumed;
   }
   var sunday=Utilities.formatDate(new Date(),BACKUP_TIMEZONE,'u')==='7';
-  var result=backupAllDataToBackup_(sunday?'full':'incremental',false,start,false,{deferRetention:true});if(!result.success)throw new Error('Backup ไม่สำเร็จ: '+result.errors.join('; '));
-  if(result.pending)return backupMarkScheduled_(result,marker);
+  var result=backupAllDataToBackup_(sunday?'full':'incremental',false,start,false,{deferRetention:true,scheduledMarker:marker});if(!result.success)throw new Error('Backup ไม่สำเร็จ: '+result.errors.join('; '));
+  if(result.pending)return result;
   // Sunday and first-run bootstrap share the Full snapshot: daily delta is a valid empty delta, with no second scan.
-  if(result.kind==='full'){var delta=backupAllDataToBackup_('incremental',true,start,false,{cleanupAfter:true});if(!delta.success)throw new Error('Daily Incremental ไม่สำเร็จ: '+delta.errors.join('; '));if(delta.pending)return backupMarkScheduled_(delta,marker);properties.setProperty('SYY_BACKUP_LAST_DAY',marker);return {full:result,incremental:delta};}properties.setProperty('SYY_BACKUP_LAST_DAY',marker);return result;
+  if(result.kind==='full'){var delta=backupAllDataToBackup_('incremental',true,start,false,{cleanupAfter:true,scheduledMarker:marker});if(!delta.success)throw new Error('Daily Incremental ไม่สำเร็จ: '+delta.errors.join('; '));if(delta.pending)return delta;properties.setProperty('SYY_BACKUP_LAST_DAY',marker);return {full:result,incremental:delta};}properties.setProperty('SYY_BACKUP_LAST_DAY',marker);return result;
 }
 function setupBackupSchedule_() {
   var lock=LockService.getUserLock();if(!lock.tryLock(100))throw new Error('กำลังสำรองข้อมูล กรุณาลองใหม่');
@@ -2610,9 +2783,11 @@ function setupBackupSchedule_() {
 }
 function setupWeeklyBackupTrigger_() {return setupBackupSchedule_();}
 function removeWeeklyBackupTrigger_() {ScriptApp.getProjectTriggers().forEach(function(t){if(['weeklyBackupJob','weeklyBackupJob_','dailyBackupJob','dailyBackupJob_'].indexOf(t.getHandlerFunction())>=0)ScriptApp.deleteTrigger(t);});}
-function getBackupOverview_() {
+function getBackupOverview_(options) {
   var triggers=ScriptApp.getProjectTriggers().filter(function(t){return ['weeklyBackupJob','weeklyBackupJob_','dailyBackupJob','dailyBackupJob_'].indexOf(t.getHandlerFunction())>=0;});
-  var job=backupPendingJob_();return {files:listBackupFiles_(),activeJob:job?{kind:job.kind,phase:job.phase||'capture',readDocuments:job.readDocuments,startedAt:job.startedAt,lastError:job.lastError||''}:null,schedule:{enabled:triggers.length===1&&triggers[0].getHandlerFunction()==='dailyBackupJob_',duplicate:triggers.length>1,timezone:BACKUP_TIMEZONE,hour:22,fullKeep:BACKUP_KEEP_COUNT}};
+  var job=backupPendingJob_(),overview={retentionPending:!!backupRetentionJob_(),activeJob:job?{kind:job.kind,phase:job.phase||'capture',readDocuments:job.readDocuments,startedAt:job.startedAt,lastError:job.lastError||'',retrying:!!job.retrying}:null,schedule:{enabled:triggers.length===1&&triggers[0].getHandlerFunction()==='dailyBackupJob_',duplicate:triggers.length>1,timezone:BACKUP_TIMEZONE,hour:22,fullKeep:BACKUP_KEEP_COUNT}};
+  if(!(options&&options.statusOnly===true))overview.files=listBackupFiles_();
+  return overview;
 }
 function listBackupFiles_() {
   var list=[],project=backupProjectFolder_(),full=backupChildFolder_(project,'Full'),bases=[];

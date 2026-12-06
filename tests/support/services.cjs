@@ -3,10 +3,21 @@ const {readBackendSources}=require('./backend-sources.cjs');
 const plain=x=>JSON.parse(JSON.stringify(x)),reply=(code,body)=>({getResponseCode:()=>code,getContentText:()=>JSON.stringify(body)}),iterator=items=>{let i=0;return {hasNext:()=>i<items.length,next:()=>items[i++]};};
 function setup(options={}){
   const docs=new Map(),cache=new Map(),props={AUTH_MASTER_KEY:'test-only-key'},calls=[],commits=[],files=new Map(),folders=new Map(),snapshots=new Map();
+  const driveContinuations=new Map();
   let version=1,sequence=0;
   const owner={getEmail:()=> 'owner@example.invalid'};
   function blob(data){const b=Buffer.isBuffer(data)?data:Buffer.from(typeof data==='string'?data:Uint8Array.from(data));return {getBytes:()=>Array.from(b),getDataAsString:()=>b.toString('utf8')};}
   const permissions={getOwner:()=>owner,getEditors:()=>[],getViewers:()=>[],getSharingAccess:()=> 'PRIVATE'};
+  function driveIterator(items){
+    let index=0;
+    return {hasNext:()=>index<items.length,next:()=>items[index++],getContinuationToken(){
+      const token='drive-token-'+(++sequence);driveContinuations.set(token,items.slice(index));return token;
+    }};
+  }
+  function continueDriveIterator(token){
+    if(!driveContinuations.has(token))throw Error('Invalid continuation token');
+    return driveIterator(driveContinuations.get(token));
+  }
   function makeFile(data,name='image.jpg',parent){
     const id='file-'+(++sequence),item={...permissions,id,name,blob:blob(data),trashed:false,updated:1,
       getId(){return id;},getName(){return item.name;},setName(n){item.name=n;return item;},getBlob(){return item.blob;},
@@ -16,12 +27,12 @@ function setup(options={}){
     files.set(id,item);if(parent)parent.files.push(item);return item;
   }
   function makeFolder(name,parent){
-    const id='folder-'+(++sequence),item={...permissions,id,name,files:[],trashed:false,
+    const created=++sequence,id='folder-'+created,item={...permissions,id,name,files:[],trashed:false,
       getId:()=>id,getName:()=>name,getParents:()=>iterator(parent?[parent]:[]),
-      getUrl:()=> 'https://drive.invalid/'+id,getDateCreated:()=>new Date(sequence),
-      getFolders:()=>iterator([...folders.values()].filter(f=>!f.trashed&&f.getParents().hasNext()&&f.getParents().next()===item)),
+      getUrl:()=> 'https://drive.invalid/'+id,getDateCreated:()=>new Date(created),
+      getFolders:()=>driveIterator([...folders.values()].filter(f=>!f.trashed&&f.getParents().hasNext()&&f.getParents().next()===item)),
       getFoldersByName:n=>iterator([...folders.values()].filter(f=>!f.trashed&&f.name===n&&f.getParents().hasNext()&&f.getParents().next()===item)),
-      getFiles:()=>iterator(item.files.filter(x=>!x.trashed)),
+      getFiles:()=>driveIterator(item.files.filter(x=>!x.trashed)),
       createFolder:n=>makeFolder(n,item),createFile:(data,name,mime)=>mime?makeFile(name,data,item):makeFile(data?.getBytes?data.getBytes():data,name,item),
       getFilesByType:()=>iterator(item.files.filter(x=>!x.trashed)),getFilesByName:n=>iterator(item.files.filter(x=>x.name===n&&!x.trashed)),
       setTrashed(v){item.trashed=v;return item;}};
@@ -125,7 +136,7 @@ function setup(options={}){
     PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k]||null,setProperty:(k,v)=>props[k]=v,deleteProperty:k=>{delete props[k];},getProperties:()=>({...props}),setProperties:p=>Object.assign(props,p)})},
     LockService:{getScriptLock:()=>({tryLock:()=>!c.lockBusy,waitLock(){if(c.lockBusy)throw Error('busy');},releaseLock(){}}),getUserLock:()=>({tryLock:()=>!c.backupBusy,releaseLock(){}})},
     UrlFetchApp:{fetch,fetchAll:requests=>requests.map(r=>c.UrlFetchApp.fetch(r.url,r))},
-    DriveApp:{Access:{PRIVATE:'PRIVATE',ANYONE_WITH_LINK:'LINK'},Permission:{VIEW:'VIEW'},getFileById:id=>{if(!files.has(id))throw Error('Missing file');return files.get(id);},getFolderById:id=>folders.get(id),getFoldersByName:n=>iterator([...folders.values()].filter(f=>f.name===n)),createFolder:makeFolder},
+    DriveApp:{Access:{PRIVATE:'PRIVATE',ANYONE_WITH_LINK:'LINK'},Permission:{VIEW:'VIEW'},getFileById:id=>{if(!files.has(id))throw Error('Missing file');return files.get(id);},getFolderById:id=>folders.get(id),getFoldersByName:n=>iterator([...folders.values()].filter(f=>f.name===n)),createFolder:makeFolder,continueFileIterator:continueDriveIterator,continueFolderIterator:continueDriveIterator},
     ScriptApp:{getOAuthToken:()=> 'mock',getService:()=>({getUrl:()=> 'https://example.invalid/shop'})},
     Session:{getEffectiveUser:()=>owner,getActiveUser:()=>owner},MimeType:{PLAIN_TEXT:'text/plain'},MailApp:{sendEmail(){}}
   });

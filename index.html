@@ -1939,16 +1939,24 @@
 
   /* ═══ Backup ═══ */
   function openBackup(){ openModal('backupModal'); loadBackupList(); }
-  var backupStatusTimer=null;
-  function loadBackupList(){
+  var backupStatusTimer=null,backupWasRunning=false;
+  function loadBackupList(statusOnly){
     clearTimeout(backupStatusTimer);
     var el=document.getElementById('backupList');
-    callApi('getBackupOverview', [], function(overview){
+    callApi('getBackupOverview', statusOnly===true?[{statusOnly:true}]:[], function(overview){
       var schedule=overview&&overview.schedule||{},files=overview&&overview.files||[];
-      var job=overview&&overview.activeJob,status=document.getElementById('backupJobStatus');status.hidden=!job;
+      var job=overview&&overview.activeJob,retention=overview&&overview.retentionPending,status=document.getElementById('backupJobStatus');
+      var captureFinished=backupWasRunning&&!job;backupWasRunning=!!job;
+      status.hidden=!job&&!retention;
       document.getElementById('btnBackupNow').textContent=job?'ทำ Backup ที่ค้างต่อ':'💾 สำรอง Full ตอนนี้';
-      if(job){status.textContent=(job.lastError?'พักงานไว้ · กดทำต่อ: '+syyErrorMessage(job.lastError):job.phase==='verify'?'กำลังตรวจ checksum ของ Backup ต้นทางก่อนอ่าน DB ชุดใหม่ · ระบบจะทำต่ออัตโนมัติ':'กำลังสำรอง '+(job.kind==='full'?'Full':'Incremental')+' เป็นช่วง · อ่านแล้ว '+num(job.readDocuments).toLocaleString()+' รายการ · ระบบจะทำต่ออัตโนมัติ');backupStatusTimer=setTimeout(function(){if(document.getElementById('backupModal').classList.contains('active'))loadBackupList();},30000);}
+      if(job){
+        status.textContent=job.lastError?(job.retrying?'ขัดข้องชั่วคราว · ระบบจะลองต่ออัตโนมัติ: ':'พักงานไว้ · กดทำต่อ: ')+syyErrorMessage(job.lastError)
+          :job.phase==='verify'?'กำลังตรวจ checksum ของ Backup ต้นทางก่อนอ่าน DB ชุดใหม่ · ระบบจะทำต่ออัตโนมัติ'
+          :'กำลังสำรอง '+(job.kind==='full'?'Full':'Incremental')+' เป็นช่วง · อ่านแล้ว '+num(job.readDocuments).toLocaleString()+' รายการ · ระบบจะทำต่ออัตโนมัติ';
+      }else if(retention)status.textContent='รอตรวจความสมบูรณ์ของ Full Backup และจัดเก็บรุ่นเก่าต่อ';
+      if(job||retention)backupStatusTimer=setTimeout(function(){if(document.getElementById('backupModal').classList.contains('active'))loadBackupList(true);},30000);
       document.getElementById('backupScheduleStatus').textContent=schedule.duplicate?'พบทริกเกอร์ซ้ำ กรุณาตั้งค่าใหม่':schedule.enabled?'เปิดใช้งานอัตโนมัติแล้ว · ประมาณ 22:00 เวลาไทย':'ยังไม่ได้เปิดใช้งานอัตโนมัติ · กดตั้งค่าก่อน';
+      if(statusOnly===true){if(captureFinished||(!job&&!retention))loadBackupList();return;}
       if(!files||!files.length){ el.innerHTML='<div class="empty-state"><div class="ic">📭</div><div class="ti">'+(job?'ยังไม่มีชุดที่สำรองครบ · งานกำลังดำเนินต่อ':'ยังไม่มีไฟล์สำรอง')+'</div></div>'; return; }
       el.innerHTML=files.map(function(f){
         return '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line-soft);font-size:13px">'+
@@ -1956,7 +1964,14 @@
           '<div style="font-size:11px;color:var(--faint)">'+esc(f.kind==='full'?'Full':f.kind==='incremental'?'Incremental':'Backup รุ่นเดิม')+' · '+esc(f.sizeKB)+' KB'+(f.kind==='incremental'?' · เปลี่ยน '+esc(f.written||0)+' / ลบ '+esc(f.deleted||0):'')+'</div></div>'+
           '<a href="'+esc(f.url)+'" target="_blank" rel="noopener noreferrer">เปิดใน Drive</a></div>';
       }).join('');
-    }, function(err){document.getElementById('backupScheduleStatus').textContent='ตรวจตารางเวลาไม่สำเร็จ กรุณาลองใหม่'; el.innerHTML='<div class="empty-state"><div class="ic">⚠️</div><div class="ti">โหลดรายการไม่สำเร็จ</div><p>'+esc(syyErrorMessage(err))+'</p></div>'; });
+    }, function(err){
+      document.getElementById('backupScheduleStatus').textContent='ตรวจตารางเวลาไม่สำเร็จ กรุณาลองใหม่';
+      if(statusOnly===true){
+        backupStatusTimer=setTimeout(function(){if(document.getElementById('backupModal').classList.contains('active'))loadBackupList(true);},30000);
+        return;
+      }
+      el.innerHTML='<div class="empty-state"><div class="ic">⚠️</div><div class="ti">โหลดรายการไม่สำเร็จ</div><p>'+esc(syyErrorMessage(err))+'</p></div>';
+    });
   }
   function configureBackupSchedule(){
     var btn=document.getElementById('btnBackupSchedule');btnBusy(btn,'กำลังตั้งค่า...');

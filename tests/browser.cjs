@@ -1509,8 +1509,16 @@ async function main(){
     const p=await pageFor('index.html','admin');await p.evaluate(()=>{
       var originalTimeout=window.setTimeout;window.backupPolls=[];window.backupToasts=[];
       window.setTimeout=function(fn,ms){if(ms===30000){backupPolls.push(fn);return 987654;}return originalTimeout.apply(this,arguments);};
-      toast=function(message){backupToasts.push(message);};window.jobPaused=false;window.jobVerifying=true;
-      var before=respond;respond=function(fn,args){if(fn==='getBackupOverview')return {activeJob:{kind:'incremental',phase:jobVerifying?'verify':'capture',readDocuments:jobVerifying?0:300,lastError:jobPaused?'Drive unavailable':''},files:[],schedule:{enabled:true}};if(fn==='backupNow')return {success:true,pending:true,phase:'verify',readDocuments:0};return before(fn,args);};openBackup();
+      toast=function(message){backupToasts.push(message);};window.jobPaused=false;window.jobVerifying=true;window.jobDone=false;
+      var before=respond;respond=function(fn,args){
+        if(fn==='getBackupOverview'){
+          var overview={activeJob:jobDone?null:{kind:'incremental',phase:jobVerifying?'verify':'capture',readDocuments:jobVerifying?0:300,lastError:jobPaused?'Drive unavailable':'',retrying:jobPaused},retentionPending:jobDone,schedule:{enabled:true}};
+          if(!args[0]?.statusOnly)overview.files=jobDone?[{kind:'incremental',date:'2026-12-05',sizeKB:42,url:'https://example.invalid/backup'}]:[];
+          return overview;
+        }
+        if(fn==='backupNow')return {success:true,pending:true,phase:'verify',readDocuments:0};
+        return before(fn,args);
+      };openBackup();
     });
     await p.waitForFunction(()=>document.getElementById('backupJobStatus').textContent.includes('checksum'));
     assert.match(await p.locator('#backupJobStatus').innerText(),/ก่อนอ่าน DB ชุดใหม่/);
@@ -1520,6 +1528,11 @@ async function main(){
     assert.match(await p.locator('#backupList').innerText(),/ยังไม่มีชุดที่สำรองครบ/);assert.match(await p.locator('#btnBackupNow').innerText(),/ทำ Backup ที่ค้างต่อ/);
     await p.locator('#btnBackupNow').click();await p.waitForFunction(()=>backupToasts.length>0);assert.match(await p.evaluate(()=>backupToasts[0]),/ทำต่ออัตโนมัติ/);assert(!await p.evaluate(()=>backupToasts.some(t=>t.includes('สำรองข้อมูลสำเร็จ'))));
     await p.evaluate(()=>{jobPaused=true;loadBackupList();});await p.waitForFunction(()=>document.getElementById('backupJobStatus').textContent.includes('Drive unavailable'));
+    assert.match(await p.locator('#backupJobStatus').innerText(),/ระบบจะลองต่ออัตโนมัติ/);
+    await p.evaluate(()=>{jobDone=true;backupPolls.at(-1)();});
+    await p.getByRole('link',{name:'เปิดใน Drive',exact:true}).waitFor();
+    assert.equal(await p.evaluate(()=>apiCalls.filter(c=>c.fn==='getBackupOverview').at(-2).args[0].statusOnly),true);
+    assert.match(await p.locator('#backupJobStatus').innerText(),/จัดเก็บรุ่นเก่าต่อ/);
     await p.screenshot({path:path.join(output,'backup-checkpoint-status.png')});
     const count=await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getBackupOverview').length);await p.evaluate(()=>{closeModal('backupModal');backupPolls.forEach(fn=>fn());});await p.waitForTimeout(30);
     assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getBackupOverview').length),count);assert.deepEqual(p.errors,[]);await p.close();
