@@ -51,6 +51,24 @@ test('Corrupt or shared backup/index/chain cannot become a new delta baseline or
   }
 });
 
+test('Full verification checks shared part folders once and still verifies every file',()=>{
+  const s=fresh();s.c.pageSize=1;
+  for(let i=0;i<5;i++)s.put('Data/P'+i,{Name:'Part '+i});
+  const full=run(s),folder=s.folders.get(full.folderId),manifest=s.c.backupManifest_(folder);
+  const parts=manifest.parts.filter(part=>part.collection==='Data');
+  assert.equal(parts.length,5);
+  const partFolder=s.folders.get(parts[0].folderId),getOwner=partFolder.getOwner;
+  let folderChecks=0;
+  partFolder.getOwner=()=>{folderChecks++;return getOwner();};
+  const verify=()=>s.c.backupVerifyBase_(full.folderId,s.c.PROJECT_ID,s.c.Date.now());
+  assert.equal(Object.keys(verify().index.documents).length,5);
+  assert.equal(folderChecks,1);
+
+  s.files.get(parts[4].id).getSharingAccess=()=> 'LINK';
+  assert.throws(verify,/Drive ส่วนตัว/);
+  assert.equal(folderChecks,2);
+});
+
 test('Four Full generations retain their dependent increments and preserve legacy/unrelated Drive items',()=>{
   const s=fresh();s.seed();const root=s.c.getOrCreateBackupFolder_(),legacy=root.createFile('syy-shop-backup_old.json','{}','text/plain'),other=root.createFolder('Personal');let oldest;
   for(let i=0;i<5;i++){const full=run(s);if(!oldest)oldest=full;run(s,'incremental');}

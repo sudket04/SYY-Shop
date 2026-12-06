@@ -2450,9 +2450,18 @@ function backupVerifyBase_(folderId,sourceProjectId,start,checkpoint){
     // A manifest must still be the same version when a paused validator resumes.
     if(backupManifest_(run,sourceProjectId).digest!==manifest.digest)throw new Error('Backup manifest checksum เปลี่ยนระหว่างตรวจ');
     if(time<state.lastTime)throw new Error('Incremental chain มีเวลาย้อนกลับ');
+    // The manifest check already walked the run's ancestors. A part folder is
+    // checked once per execution, while every individual part is still verified.
+    var partFolders=Object.create(null),checkedFolders=Object.create(null);
+    checkedFolders[run.getId()]=true;
     while(state.part<manifest.parts.length){
       if(pause())return {pending:true,state:state};
-      var part=manifest.parts[state.part],partFolder=DriveApp.getFolderById(part.folderId);assertPrivateBackupFolder_(partFolder);backupFileInFolder_(partFolder,run);
+      var part=manifest.parts[state.part],partFolder=partFolders[part.folderId];
+      if(!partFolder){
+        partFolder=DriveApp.getFolderById(part.folderId);
+        assertPrivateBackupFolder_(partFolder,checkedFolders);backupFileInFolder_(partFolder,run);
+        partFolders[part.folderId]=partFolder;
+      }
       var payload=backupReadJson_(part,partFolder);
       if(!backupPathValid_(payload.collection,false)||payload.collection!==part.collection||!Array.isArray(payload.upserts)||!Array.isArray(payload.deleted))throw new Error('Backup part ไม่ถูกต้อง');
       payload.upserts.forEach(function(doc){
@@ -5727,8 +5736,8 @@ function assertPrivateBackupItem_(item) {
   if(!email || !owner || owner.getEmail()!==email || item.getSharingAccess()!==DriveApp.Access.PRIVATE ||
      item.getEditors().concat(item.getViewers()).some(function(u){return u.getEmail()!==email;})) throw new Error("Backup ต้องอยู่ใน Drive ส่วนตัวของเจ้าของสคริปต์และไม่แชร์กับผู้อื่น");
 }
-function assertPrivateBackupFolder_(folder) {
-  var queue=[folder],seen={};
+function assertPrivateBackupFolder_(folder,seen) {
+  var queue=[folder];seen=seen||Object.create(null);
   while(queue.length){var f=queue.shift();if(seen[f.getId()])continue;seen[f.getId()]=true;assertPrivateBackupItem_(f);
     var parents=f.getParents();while(parents.hasNext())queue.push(parents.next());}
 }
