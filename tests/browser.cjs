@@ -2018,6 +2018,50 @@ async function main(){
     await p.evaluate(()=>openViewModal('P1'));await p.getByRole('button',{name:'ลองโหลดรูปอีกครั้ง',exact:true}).waitFor();assert.equal(await p.locator('#viewProductName').innerText(),'Test Part');assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getProductImageBatch').length),2);
     await p.evaluate(()=>{apiFailure='';apiHold='getProductImageBatch';loadViewProductImages('P1',productModalIntent);});await p.waitForFunction(()=>apiPending.length===1);await p.evaluate(()=>{syyInvalidateReadScopes(['Product_Images'],false);apiHold='';apiPending.shift()();});assert.equal(await p.evaluate(()=>productsCache[0].imageDataLoaded),false);await p.getByRole('button',{name:'ลองโหลดรูปอีกครั้ง',exact:true}).waitFor();await p.getByRole('button',{name:'ลองโหลดรูปอีกครั้ง',exact:true}).click();await p.waitForFunction(()=>productsCache[0].imageDataLoaded===true);assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getProductImageBatch').length),4);assert.deepEqual(p.errors,[]);await p.close();
   });
+  await check('Product gallery slow index falls back per item and missing photo filter distinguishes failure from empty',async()=>{
+    const p=await pageFor('Master_Products.html');
+    await p.evaluate(()=>{
+      productsCache[0].imageDataLoaded=false;
+      productsCache[0].hasImage=null;
+      apiCalls=[];apiHold='getProductImageCatalog';
+      prefetchProductImages(productsCache);
+    });
+    await p.getByRole('checkbox',{name:'ไม่มีรูป',exact:true}).check();
+    await p.getByText('กำลังตรวจสอบรูปสินค้า',{exact:true}).waitFor();
+    await p.evaluate(()=>openViewModal('P1'));
+    await p.waitForFunction(()=>apiCalls.some(call=>call.fn==='getProductImageBatch'));
+    await p.waitForFunction(()=>!document.querySelector('#viewImgBox .syy-skeleton-block'));
+    await p.evaluate(()=>{closeModal('viewProductModal');productsCache[0].hasImage=null;productImageCache.clear();filterAndRenderTable();apiFailure='getProductImageCatalog';apiHold='';apiPending.shift()();});
+    await p.getByRole('button',{name:'ลองโหลดสถานะรูปอีกครั้ง',exact:true}).waitFor();
+    assert.equal(await p.getByText('ไม่พบสินค้าที่ตรงกับตัวกรอง',{exact:true}).count(),0);
+    await p.evaluate(()=>{apiFailure='';});
+    await p.getByRole('button',{name:'ลองโหลดสถานะรูปอีกครั้ง',exact:true}).click();
+    await p.locator('#productBody tr[data-row-key="P1"]').waitFor();
+    assert.equal(await p.evaluate(()=>apiCalls.filter(call=>call.fn==='getProductImageBatch').length),1);
+    assert.deepEqual(p.errors,[]);
+    await p.close();
+  });
+  await check('Product gallery retries a failed asset on the next catalog load',async()=>{
+    const p=await pageFor('Master_Products.html');
+    const url='https://images.invalid/retry-product.jpg';
+    let requests=0;
+    await p.route(url,route=>{
+      requests++;
+      return requests===1?route.abort():route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'});
+    });
+    await p.evaluate(url=>{
+      const old=respond;
+      respond=(fn,args)=>fn==='getProductImageCatalog'?{images:{P1:{imageUrl:url,imageUrls:[url],primaryImageIndex:0,imageUpdateTime:''}}}:old(fn,args);
+      prefetchProductImages(productsCache);
+    },url);
+    await p.waitForFunction(()=>!productGalleryRead&&activeImagePreloads===0);
+    assert.equal(requests,1);
+    await p.evaluate(()=>prefetchProductImages(productsCache));
+    await p.waitForFunction(()=>!productGalleryRead&&activeImagePreloads===0);
+    assert.equal(requests,2);
+    assert.deepEqual(p.errors,[]);
+    await p.close();
+  });
   await check('Loading UX every business page shows a skeleton during refresh and clears it on success or failure',async()=>{
     const routes=[['Master_Brands.html','getBrands','loadTable()'],['Master_Categories.html','getCategories','loadTable()'],['Master_Vendors.html','getVendorsFull','loadTable()'],['Master_Customers.html','getCustomersFull','loadTable()'],['Master_Zones.html','getZonesFull','loadTable()'],['Master_Cars.html','getCarsFull','loadTable()'],['Master_Products.html','getAllProducts','loadTable(true)'],['StockIssue.html','getAllProducts','loadProducts()'],['Quotation.html','getQuotationPageData','loadPageData(null,null,null,true)'],['Master_Tax_Invoice.html','getTaxInvoicePageData','loadAll()'],['Purchase_Orders.html','getPurchaseOrderPageData','loadAll()'],['index.html','getDashboardBootstrap','dashLoad(true)']];
     for(const [file,api,start] of routes){const p=await pageFor(file);for(const fail of [false,true]){await p.evaluate(({api,start})=>{apiHold=api;syyReadFresh=true;(0,eval)(start);syyReadFresh=false;},{api,start});await p.waitForFunction(()=>apiPending.length>0,{},{timeout:8000}).catch(async error=>{throw Error(file+' '+api+' '+fail+' '+JSON.stringify(await p.evaluate(()=>apiCalls.map(x=>x.fn)))+' '+error.message);});assert(await p.locator('.syy-loading-overlay .sk').count()>0,file);await p.evaluate(({api,fail})=>{apiFailure=fail?api:'';apiHold='';apiPending.splice(0).forEach(fn=>fn());},{api,fail});await p.waitForFunction(()=>document.querySelectorAll('.syy-loading-overlay').length===0);await p.waitForFunction(()=>!syyFreshState||!syyFreshState.busy);}assert.equal(await p.evaluate(()=>apiCalls.some(x=>/^(save|delete|commit|issue)/.test(x.fn))),false,file);assert.deepEqual(p.errors,[],file);await p.close();}
