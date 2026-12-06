@@ -851,7 +851,7 @@ syyCacheStats.disk=syyDiskCache.stats;
 function syyReadPolicy(name,args){
  var masters=['Master_Brands','Master_Categories','Master_Vendors','Master_Zones','Master_Cars'],catalog=['Master_Products'].concat(masters),images=catalog.concat(['Product_Images']);
  var scopes={getBrands:['Master_Brands'],getCategories:['Master_Categories'],getVendorsFull:['Master_Vendors'],getZonesFull:['Master_Zones'],getCarsFull:['Master_Cars'],getCustomersFull:['Master_Customers'],
-  getAllMasterDropdowns:masters,getAllProducts:images,getProductCatalogPage:images,getProductCatalogFacets:catalog,getProductImageBatch:['Product_Images'],
+   getAllMasterDropdowns:masters,getAllProducts:images,getProductCatalogPage:images,getProductCatalogFacets:catalog,getProductImageBatch:['Product_Images'],getProductImageCatalog:['Product_Images'],
   getDashboardBootstrap:catalog.concat(['Stock_Movements','Purchase_Orders']),getStockMovementPage:catalog.concat(['Stock_Movements','Purchase_Orders']),getStockMovements:catalog.concat(['Stock_Movements','Purchase_Orders']),getStockMovementDetail:catalog.concat(['Stock_Movements','Purchase_Orders']),
   getPurchaseOrderPageData:images.concat(['Purchase_Orders']),getQuotationPageData:images.concat(['Master_Customers','Quotations']),getQuotationListData:['Quotations'],getTaxInvoicePageData:images.concat(['Master_Customers','Master_Tax_Invoice']),getTaxInvoiceListData:['Master_Tax_Invoice']};
  if(!Object.prototype.hasOwnProperty.call(scopes,name))return null;

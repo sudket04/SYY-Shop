@@ -14,7 +14,7 @@ store.c.readTime=new Date().toISOString();
 for(let i=0;i<10000;i++){
  const id='P'+String(i).padStart(5,'0');
  store.put('Master_Products/'+id,{Product_Name:'อะไหล่ '+i,Brand_ID:'B1',Category_ID:'C1',Part_Type:i%2?'แท้':'เทียบ',Part_Number:'PN'+i,Barcode:i===1||i===4?'   ':'BC'+i,Current_Stock:10,Min_Stock:2,Cost_Price:100,Selling_Price:200,Extra_Secret:'never expose',...(i===0?{Has_Image:true,Barcode_Generated:true}:i===1?{Has_Image:false}:i===2?{Barcode_Generated:'true'}:i===4?{Has_Image:true}:{})});
- if(i!==1)store.put('Product_Images/'+id,{Image_Url:'https://images.invalid/'+id+'.jpg'});
+ if(i===0||i===4||i===9999)store.put('Product_Images/'+id,{Image_Url:'https://images.invalid/'+id+'.jpg'});
 }
 store.put('Master_Brands/B1',{Brand_Name:'แบรนด์ไทย'});store.put('Master_Categories/C1',{Category_Name:'อะไหล่'});
 store.put('Master_Customers/C1',{Customer_Name:'ผู้ซื้อ',Customer_Type:'ลูกค้าทั่วไป',Branch:'สำนักงานใหญ่'});
@@ -42,7 +42,7 @@ store.c.UrlFetchApp.fetch=(url,options={})=>{
  }
  return result;
 };
-const allowed=new Set(['getAllProducts','getProductCatalogPage','getProductCatalogFacets','getProductById','getProductImageBatch','getAllMasterDropdowns','getQuotationPageData','getQuotationListData','getTaxInvoicePageData','getTaxInvoiceListData','getStockMovementPage','getStockMovementDetail','getDashboardBootstrap','getDashboardDelta','getPurchaseOrderPageData','getBrands','getCategories','getVendorsFull','getCustomersFull','getZonesFull','getCarsFull']);
+const allowed=new Set(['getAllProducts','getProductCatalogPage','getProductCatalogFacets','getProductById','getProductImageBatch','getProductImageCatalog','getAllMasterDropdowns','getQuotationPageData','getQuotationListData','getTaxInvoicePageData','getTaxInvoiceListData','getStockMovementPage','getStockMovementDetail','getDashboardBootstrap','getDashboardDelta','getPurchaseOrderPageData','getBrands','getCategories','getVendorsFull','getCustomersFull','getZonesFull','getCarsFull']);
 const bridge=`<script>
 window.gatewayCalls=[];window.Swal={fire:()=>Promise.resolve({isConfirmed:false})};
 document.addEventListener('DOMContentLoaded',function(){if(new URL(location.href).searchParams.get('initial')==='history')switchTab('history');});
@@ -83,22 +83,23 @@ async function main(){
  }
  async function check(name,fn){await fn();cases++;console.log('PASS: '+name);}
  const pages=[];
- await check('five Viewer pages share one cold catalog and render 50 of 10,000 products with zero image metadata reads and no editor permissions',async()=>{
+ await check('five Viewer pages share one cold catalog and read only existing image documents for 10,000 products',async()=>{
   for(let i=0;i<5;i++){
    const page=await pageFor('Master_Products.html','viewer'+i);pages.push(page);
-   await page.waitForFunction(()=>!productLoading&&productsCache.length===10000);
+    await page.waitForFunction(()=>!productLoading&&productsCache.length===10000&&productsCache[9999].imageDataLoaded);
    assert.match(await page.locator('#productBody').innerText(),/อะไหล่ 0/);
    assert.equal(await page.locator('#productBody img').count(),0);
    assert.equal(await page.locator('#productBody .edit,#productBody .del').count(),0);
    assert.equal(await page.evaluate(()=>productsCache.some(x=>'Extra_Secret' in x)),false);
   }
-  assert.equal(reads.Master_Products,10000);assert.equal(reads.Product_Images||0,0);
+   assert.equal(reads.Master_Products,10000);
+   assert.equal(reads.Product_Images,3);
+   assert.equal(requests.filter(x=>x.fn==='getProductImageBatch').length,0);
   assert.deepEqual(errors,[]);
  });
  await check('local paging stays instant across previously visited pages and an image-only version change',async()=>{
   const page=pages[0];await page.locator('#btnNextPage').click();
   await page.waitForFunction(()=>!productLoading&&currentPage===2);
-  assert.equal(reads.Product_Images||0,0);
   assert.equal(await page.evaluate(()=>visibleProductRows()[0].productCode),'P00050');
   const count=reads.Master_Products,imageCount=reads.Product_Images;store.c.clearCollectionCache_('Product_Images');
   await page.locator('#btnPrevPage').click();await page.waitForFunction(()=>!productLoading&&currentPage===1);
@@ -124,7 +125,7 @@ async function main(){
   assert.deepEqual(facet.values.sort(),['เทียบ','แท้'].sort());assert((reads.Product_Images||0)<=201);
   assert.equal(await page.locator('#productBody img').count(),0);
  });
- await check('compact product catalog shows correct badges and photo opens on demand',async()=>{
+ await check('compact product catalog combines missing barcode and photo filters and opens a preloaded gallery',async()=>{
   const page=pages[2], row=id=>page.locator('#productBody tr[data-row-key="'+id+'"]');
   const before=requests.filter(x=>x.fn==='getProductImageBatch').length;
   await row('P00000').getByRole('button',{name:/มีรูป/}).waitFor();
@@ -134,16 +135,16 @@ async function main(){
   assert.equal(await row('P00003').locator('.product-barcode-badge.generated').count(),0);
   assert.equal(await row('P00003').locator('.product-image-badge').count(),0);
   const calls=requests.length;
-  const barcodeFilter=page.getByRole('checkbox',{name:'มีบาร์โค้ด',exact:true});
-  const photoFilter=page.getByRole('checkbox',{name:'มีรูป',exact:true});
+   const barcodeFilter=page.getByRole('checkbox',{name:'ไม่มีบาร์โค้ด',exact:true});
+   const photoFilter=page.getByRole('checkbox',{name:'ไม่มีรูป',exact:true});
   await barcodeFilter.check();
   assert.equal(await barcodeFilter.isChecked(),true);
-  assert.equal(await row('P00001').count(),0);
-  assert.equal(await row('P00004').count(),0);
-  assert.equal(await row('P00002').count(),1);
+   assert.equal(await row('P00001').count(),1);
+   assert.equal(await row('P00004').count(),1);
+   assert.equal(await row('P00002').count(),0);
   await photoFilter.check();
   assert.equal(await page.locator('#productBody tr[data-row-key]').count(),1);
-  assert.equal(await row('P00000').count(),1);
+   assert.equal(await row('P00001').count(),1);
   await page.locator('#tableSearchInput').fill('BC2');
   await page.getByText('ไม่พบสินค้าที่ตรงกับตัวกรอง',{exact:true}).waitFor();
   await page.getByRole('button',{name:'ล้างตัวกรอง',exact:true}).click();
@@ -151,15 +152,16 @@ async function main(){
   assert.equal(await barcodeFilter.isChecked(),false);
   assert.equal(await page.locator('#tableSearchInput').inputValue(),'');
   await photoFilter.check();
-  assert.equal(await page.locator('#productBody tr[data-row-key]').count(),2);
-  assert.equal(await row('P00004').count(),1);
+   assert.equal(await page.locator('#productBody tr[data-row-key]').count(),50);
+   assert.equal(await row('P00001').count(),1);
+   assert.equal(await row('P00004').count(),0);
   await photoFilter.uncheck();
   assert.equal(requests.length,calls);
   assert.equal(requests.filter(x=>x.fn==='getProductImageBatch').length,before);
   await page.route('https://images.invalid/**',r=>r.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>'}));
   await row('P00000').getByRole('button',{name:/มีรูป/}).click();
   await page.waitForFunction(()=>document.getElementById('productImageViewerImg').naturalWidth>0);
-  assert.equal(requests.filter(x=>x.fn==='getProductImageBatch').length,before+1);
+   assert.equal(requests.filter(x=>x.fn==='getProductImageBatch').length,before);
   await page.keyboard.press('Escape');
  });
  await check('Tax list avoids catalog until editor; POS reuses the validated stored catalog and keyboard reaches the final row',async()=>{

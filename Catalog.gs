@@ -195,6 +195,15 @@ function catalogGetProductCatalogFacets_(options,column){
     return {values:Array.from(values),numeric:['costPrice','sellingPrice','currentStock'].indexOf(column)>=0};
   });
 }
+function catalogGetProductImageCatalog_(){
+  var images=getProductImageUrlMap_(), catalog=Object.create(null);
+  Object.keys(images).forEach(function(code){
+    var image=images[code];
+    catalog[code]={imageUrl:image.primary,imageUrls:image.urls,primaryImageIndex:image.primaryIndex,imageUpdateTime:image.updateTime};
+  });
+  return {images:catalog};
+}
+
 function catalogGetProductImageBatch_(codes){
   if(!Array.isArray(codes)||codes.length>200||codes.some(function(id){return typeof id!=='string'||!validDocumentId_(id);}))throw new Error('รหัสสินค้าไม่ถูกต้อง');
   codes=Array.from(new Set(codes)).sort();if(!codes.length)return {};

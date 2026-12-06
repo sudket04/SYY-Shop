@@ -426,8 +426,8 @@
       </div>
       <div class="toolbar-right">
         <div class="product-presence-filters" role="group" aria-label="กรองสินค้าตามข้อมูลที่มี">
-          <label class="btn btn-ghost"><input type="checkbox" id="filterHasBarcode" onchange="applyProductPresence()">มีบาร์โค้ด</label>
-          <label class="btn btn-ghost"><input type="checkbox" id="filterHasImage" onchange="applyProductPresence()">มีรูป</label>
+          <label class="btn btn-ghost"><input type="checkbox" id="filterNoBarcode" onchange="applyProductPresence()">ไม่มีบาร์โค้ด</label>
+          <label class="btn btn-ghost"><input type="checkbox" id="filterNoImage" onchange="applyProductPresence()">ไม่มีรูป</label>
         </div>
         <span class="count" id="recordCount">กำลังโหลด...</span>
         <div class="column-picker">
@@ -805,12 +805,13 @@
         if(!Array.isArray(rows)||!rows.every(function(row){return row&&typeof row==='object'&&!Array.isArray(row)&&typeof (row.productCode||row.id)==='string'&&['productName','partNumber','barcode','brandName','categoryName','carModel'].every(function(k){return row[k]==null||typeof row[k]==='string';});})){
           syyInvalidateReadScopes(['Master_Products'],false);throw Error('รูปแบบข้อมูลสินค้าไม่ถูกต้อง กรุณาลองอีกครั้ง');
         }
-        // The compact catalog carries photo status, while gallery data loads on demand.
+        // Render the compact catalog first, then load the photo index independently.
         rows.forEach(function(row){if(row.imageDataLoaded===undefined)row.imageDataLoaded=false;});
         productsCache=rows;productCatalogLoaded=true;
         productLoading=false;tbody.setAttribute('aria-busy','false');syyDataLoaded();
         var renderStarted=performance.now();filterAndRenderTable();syyRecordViewTiming('products',started,renderStarted,productsCache.length);
         syyPostParent({action:'PRODUCTS_READY'});
+        prefetchProductImages(rows);
       }catch(e){failed(e);}
     },failed,{fresh:productCatalogLoaded,mayRun:function(){return sequence===productLoadSequence&&revision===syyDataRevision();}});
     function failed(err){if(sequence!==productLoadSequence)return;productLoading=false;tbody.setAttribute('aria-busy','false');syyDataFailed();if(productCatalogLoaded){filterAndRenderTable();updateProductRecordCounts('โหลดไม่สำเร็จ · แสดงข้อมูลเดิม');toast('โหลดไม่สำเร็จ กำลังแสดงข้อมูลเดิม: '+syyErrorMessage(err),'err');return;}updateProductRecordCounts('โหลดไม่สำเร็จ');tbody.innerHTML=emptyStateHtml(visibleProductColumns.length,{icon:'⚠️',title:'โหลดไม่สำเร็จ',sub:syyErrorMessage(err),actions:[{label:'ลองอีกครั้ง',primary:true,onclick:'loadTable(true)'}]});}
@@ -830,14 +831,14 @@
     currentPage=1;clearProductSelection();filterAndRenderTable();
   }
   function clearProductFilters(clearSearch){
-    document.getElementById('filterHasBarcode').checked=false;
-    document.getElementById('filterHasImage').checked=false;
+    document.getElementById('filterNoBarcode').checked=false;
+    document.getElementById('filterNoImage').checked=false;
     if(clearSearch)document.getElementById('tableSearchInput').value='';
     XLF.clearAll('products');applyProductPresence();
   }
-  function productHasImage(item,stamp,now){
+  function productImageStatus(item,stamp,now){
     var entry=productImageCache.get(item.id||item.productCode);
-    return (entry&&entry.stamp===stamp&&now-entry.at<120000?entry.hasImage:item.hasImage)===true;
+    return entry&&entry.stamp===stamp&&now-entry.at<120000?entry.hasImage:item.hasImage;
   }
   function filterAndRenderTable() {
     if(productLoading&&!productCatalogLoaded)return;
@@ -860,12 +861,12 @@
       });
     }
 
-    var hasBarcode=document.getElementById('filterHasBarcode').checked,hasImage=document.getElementById('filterHasImage').checked;
-    if(hasBarcode||hasImage){
+    var noBarcode=document.getElementById('filterNoBarcode').checked,noImage=document.getElementById('filterNoImage').checked;
+    if(noBarcode||noImage){
       var stamp=productImageStamp(),now=Date.now();
       searched=searched.filter(function(item){
-        return (!hasBarcode||String(item.barcode||'').trim())&&
-               (!hasImage||productHasImage(item,stamp,now));
+        return (!noBarcode||!String(item.barcode||'').trim())&&
+               (!noImage||productImageStatus(item,stamp,now)===false);
       });
     }
     // ★ ผ่านตัวกรอง/เรียงคอลัมน์แบบ Excel ก่อนแบ่งหน้า (filter/sort ต้องทำก่อน paginate เสมอ)
@@ -884,7 +885,7 @@
     if(productSelectionStale())clearProductSelection();
     var search=document.getElementById('tableSearchInput').value.trim();
     var summaryEl = document.getElementById('xlfSummary');
-    if (XLF.anyActiveFilter('products')||document.getElementById('filterHasBarcode').checked||document.getElementById('filterHasImage').checked) {
+    if (XLF.anyActiveFilter('products')||document.getElementById('filterNoBarcode').checked||document.getElementById('filterNoImage').checked) {
       summaryEl.classList.add('show');
       document.getElementById('xlfSummaryText').innerText =
         'กรองอยู่ ' + filteredProducts.length + ' จาก ' + productsCache.length + ' รายการ';
@@ -948,14 +949,13 @@
       var barcode=String(item.barcode||'').trim();
       var barcodeBadge=barcode?'<span class="product-barcode-badge'+(item.barcodeGenerated?' generated':'')+'" title="'+(item.barcodeGenerated?'บาร์โค้ดที่ระบบสร้าง':'บาร์โค้ดจากผู้ผลิต')+': '+esc(barcode)+'">มีบาร์โค้ด</span>':'';
 
-      var imageBadge = productHasImage(item,imageStamp,imageNow) ? '<button type="button" class="product-image-badge" data-syy-action="image" data-syy-id="'+esc(codeKey)+'" aria-label="มีรูป · ดูรูปสินค้า '+esc(codeKey)+'">มีรูป</button>' : '';
+      var imageBadge = productImageStatus(item,imageStamp,imageNow) === true ? '<button type="button" class="product-image-badge" data-syy-action="image" data-syy-id="'+esc(codeKey)+'" aria-label="มีรูป · ดูรูปสินค้า '+esc(codeKey)+'">มีรูป</button>' : '';
       var ctx={item:item,rowNum:rowNum,modelTxt:modelTxt,partTypeTxt:partTypeTxt,codeKey:codeKey,imgCell:imgCell,barcodeBadge:barcodeBadge,imageBadge:imageBadge};
       return '<tr data-row-key="'+esc(codeKey)+'">'+getVisibleProductColumnDefs().map(function(col){return renderProductCell(col,ctx);}).join('')+'</tr>';
     }).join('');
 
     syyPatchRows(tbody,rowsHtml);updateProductSelection();
-    // Image metadata is requested by detail/edit/export intent only. Paging,
-    // sorting and checkbox changes must not issue invisible image reads.
+    // Paging and filtering use the already loaded catalog and photo metadata.
     updatePaginationControls(startIdx + 1, endIdx, total);
   }
 
@@ -1442,11 +1442,23 @@
   function openViewProductImageLightbox(index){showProductImageLightbox(viewProductImageUrls,index,'รูปสินค้า');}
 
   var productImageRequests=Object.create(null),productImageCache=new Map();
+  var productGalleryRead=null,productImageQueue=[],productImageWarmStamp='',productImageWarmUrls=new Set(),activeImagePreloads=0;
+  var emptyProductGallery={imageUrl:'',imageUrls:[],primaryImageIndex:0,imageUpdateTime:''};
   function productImageStamp(){return syyCacheIdentity+'|'+syyCacheEpoch(['Product_Images']);}
+  function validProductGallery(image){
+    return image&&typeof image.imageUrl==='string'&&Array.isArray(image.imageUrls)&&image.imageUrls.length<=3&&
+      image.imageUrls.every(function(url){return typeof url==='string';})&&
+      Number.isInteger(image.primaryImageIndex)&&image.primaryImageIndex>=0&&image.primaryImageIndex<=2&&typeof image.imageUpdateTime==='string';
+  }
+  function refreshProductImageRows(){
+    if(document.getElementById('filterNoImage').checked)filterAndRenderTable();
+    else renderCurrentProductPage();
+  }
   function cachedProductImages(item){
-    var id=item.id||item.productCode,entry=productImageCache.get(id);
-    if(entry&&(entry.stamp!==productImageStamp()||Date.now()-entry.at>=120000)){productImageCache.delete(id);item.imageDataLoaded=false;return false;}
-    if(entry){Object.assign(item,entry.data,{imageDataLoaded:true,hasImage:entry.hasImage});return true;}
+    var id=item.id||item.productCode,entry=productImageCache.get(id),stamp=productImageStamp();
+    if(item.imageDataStamp&&item.imageDataStamp!==stamp)item.imageDataLoaded=false;
+    if(entry&&(entry.stamp!==stamp||Date.now()-entry.at>=120000)){productImageCache.delete(id);item.imageDataLoaded=false;return false;}
+    if(entry){Object.assign(item,entry.data,{imageDataLoaded:true,imageDataStamp:stamp,hasImage:entry.hasImage});return true;}
     return item.imageDataLoaded!==false;
   }
   function requestProductImages(items,onDone,onError){
@@ -1458,22 +1470,95 @@
     for(var i=0;i<fresh.length;i+=100)(function(batch){
       callApi('getProductImageBatch',[batch.map(function(p){return p.id;})],function(data){
         if(productImageStamp()!==stamp){failed({message:'ข้อมูลรูปเปลี่ยนระหว่างโหลด กรุณาลองใหม่'});return;}
-        if(!data||batch.some(function(p){var image=data[p.id];return !image||typeof image.imageUrl!=='string'||!Array.isArray(image.imageUrls)||image.imageUrls.length>3||image.imageUrls.some(function(url){return typeof url!=='string';})||!Number.isInteger(image.primaryImageIndex)||image.primaryImageIndex<0||image.primaryImageIndex>2||typeof image.imageUpdateTime!=='string';})){failed({message:'โหลดข้อมูลรูปไม่ครบ กรุณาลองใหม่'});return;}
+        if(!data||batch.some(function(p){return !validProductGallery(data[p.id]);})){failed({message:'โหลดข้อมูลรูปไม่ครบ กรุณาลองใหม่'});return;}
         var refreshBadge = false;
         batch.forEach(function(p){if(productImageRequests[p.id]!==p)return;delete productImageRequests[p.id];var image=data[p.id],safeImage={imageUrl:image.imageUrl,imageUrls:image.imageUrls.slice(),primaryImageIndex:image.primaryImageIndex,imageUpdateTime:image.imageUpdateTime};
           var hasImage = !!image.imageUrl || image.imageUrls.some(Boolean);
           productImageCache.delete(p.id);productImageCache.set(p.id,{stamp:stamp,at:Date.now(),data:safeImage,hasImage:hasImage});while(productImageCache.size>300)productImageCache.delete(productImageCache.keys().next().value);
           var current=productsCache.find(function(row){return (row.id||row.productCode)===p.id;});
-          if(current){Object.assign(current,safeImage,{imageDataLoaded:true,hasImage:hasImage});refreshBadge=true;}
+          if(current){Object.assign(current,safeImage,{imageDataLoaded:true,imageDataStamp:stamp,hasImage:hasImage});refreshBadge=true;}
           p.waiters.forEach(function(w){if(w.ok)w.ok(current||Object.assign({id:p.id},safeImage));});
         });
-        if(refreshBadge){if(document.getElementById('filterHasImage').checked)filterAndRenderTable();else renderCurrentProductPage();}
+        if(refreshBadge)refreshProductImageRows();
       },failed,{background:!batch.some(function(p){return p.waiters.length>0;}),mayRun:function(){return stamp===productImageStamp()&&batch.some(function(p){return p.waiters.length||productsCache.some(function(row){return (row.id||row.productCode)===p.id;});});}});
       function failed(error){batch.forEach(function(p){if(productImageRequests[p.id]!==p)return;delete productImageRequests[p.id];p.waiters.forEach(function(w){if(w.fail)w.fail(error);});});}
     })(fresh.slice(i,i+100));
   }
-  function prefetchProductImages(rows){requestProductImages(rows.slice(0,100));}
-  function ensureProductImages(id,resume,failed){var item=productsCache.find(function(p){return (p.id||p.productCode)===id;});if(!item||cachedProductImages(item))return true;requestProductImages([item],resume,failed||function(error){toast(syyErrorMessage(error),'err');});return false;}
+  function prefetchProductImages(rows){
+    if(!rows.length)return;
+    var stamp=productImageStamp();
+    if(productGalleryRead&&productGalleryRead.stamp===stamp)return;
+    var finish,read={stamp:stamp,promise:new Promise(function(resolve){finish=resolve;})};
+    productGalleryRead=read;
+    function complete(loaded){
+      if(productGalleryRead===read)productGalleryRead=null;
+      finish(loaded);
+    }
+    callApi('getProductImageCatalog',[],function(result){
+      var images=result&&result.images;
+      if(productGalleryRead!==read||stamp!==productImageStamp()||!images||typeof images!=='object'||Array.isArray(images)||
+        Object.values(images).some(function(image){return !validProductGallery(image);})){
+        complete(false);return;
+      }
+      productImageCache.clear();
+      productsCache.forEach(function(item){
+        var code=item.id||item.productCode;
+        var image=Object.prototype.hasOwnProperty.call(images,code)?images[code]:emptyProductGallery;
+        Object.assign(item,{
+          imageUrl:image.imageUrl,imageUrls:image.imageUrls.slice(),primaryImageIndex:image.primaryImageIndex,imageUpdateTime:image.imageUpdateTime,
+          imageDataLoaded:true,imageDataStamp:stamp,hasImage:!!(image.imageUrl||image.imageUrls.some(Boolean))
+        });
+      });
+      complete(true);
+      refreshProductImageRows();
+      warmProductImages(visibleProductRows().concat(productsCache),stamp);
+    },function(){complete(false);},{background:true,loadingManaged:true});
+  }
+  function warmProductImages(rows,stamp){
+    if(productImageWarmStamp!==stamp){
+      productImageWarmStamp=stamp;productImageWarmUrls.clear();productImageQueue=[];
+    }
+    var pending=[];
+    rows.forEach(function(row){
+      (row.imageUrls.length?row.imageUrls:[row.imageUrl]).forEach(function(url){
+        if(!/^https:\/\//i.test(url)||productImageWarmUrls.has(url))return;
+        productImageWarmUrls.add(url);pending.push(url);
+      });
+    });
+    productImageQueue=pending.reverse().concat(productImageQueue);
+    runProductImagePreloads();
+  }
+  function runProductImagePreloads(){
+    if(productImageWarmStamp!==productImageStamp()){productImageQueue=[];return;}
+    while(activeImagePreloads<4&&productImageQueue.length){
+      loadImage(productImageQueue.pop());
+    }
+    function loadImage(url){
+      var image=new Image(),timeout=setTimeout(function(){image.removeAttribute('src');done();},25000);
+      activeImagePreloads++;
+      image.onload=image.onerror=done;
+      image.fetchPriority='low';
+      image.src=url;
+      function done(){
+        clearTimeout(timeout);image.onload=image.onerror=null;
+        activeImagePreloads--;runProductImagePreloads();
+      }
+    }
+  }
+  function ensureProductImages(id,resume,failed){
+    var item=productsCache.find(function(p){return (p.id||p.productCode)===id;});
+    if(!item||cachedProductImages(item))return true;
+    failed=failed||function(error){toast(syyErrorMessage(error),'err');};
+    if(productGalleryRead&&productGalleryRead.stamp===productImageStamp()){
+      productGalleryRead.promise.then(function(){
+        var current=productsCache.find(function(p){return (p.id||p.productCode)===id;});
+        if(!current){failed({message:'ไม่พบข้อมูลสินค้า'});return;}
+        if(cachedProductImages(current)){resume(current);return;}
+        requestProductImages([current],resume,failed);
+      });
+    }else requestProductImages([item],resume,failed);
+    return false;
+  }
   function loadEditProductImages(id,intent){
     var item=productsCache.find(function(p){return (p.id||p.productCode)===id;});if(!item||productImageDraftDirty)return;
     function apply(loaded){if(editingDocId!==id||intent!==productModalIntent||!document.getElementById('productModal').classList.contains('active')||productImageDraftDirty)return;

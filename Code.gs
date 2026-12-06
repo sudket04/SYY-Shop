@@ -243,7 +243,7 @@ function persistProductImageDoc_(productCode, fields, expectedUpdateTime, produc
 // ★ อ่าน URL รูปของสินค้าทั้งหมดครั้งเดียวเป็น map ให้ getAllProducts() ใช้
 // รองรับทั้ง schema เดิม (Image_Url) และ V2 gallery โดยไม่เพิ่ม N+1 reads
 function getProductImageUrlMap_() {
-  var map={};
+  var map=Object.create(null);
   fetchCollectionDocsCached_(PRODUCT_IMAGES_COLLECTION).forEach(function(doc){
     var data=imageDataFromFields_(doc.fields);
     map[doc.id]={primary:data.primaryUrl,urls:data.urls,primaryIndex:data.primaryIndex,updateTime:doc.updateTime||""};
@@ -844,6 +844,7 @@ function getAllProducts_(options) { return catalogGetAllProducts_(options); }
 function getProductCatalogPage_(options) { return catalogGetProductCatalogPage_(options); }
 function getProductCatalogFacets_(options, column) { return catalogGetProductCatalogFacets_(options, column); }
 function getProductImageBatch_(codes) { return catalogGetProductImageBatch_(codes); }
+function getProductImageCatalog_() { return catalogGetProductImageCatalog_(); }
 function getProductById_(productCode) { return catalogGetProductById_(productCode); }
 
 // ==========================================
@@ -3581,6 +3582,7 @@ var API_REGISTRY = {
   getProductCatalogPage    : "viewer",
   getProductCatalogFacets  : "viewer",
   getProductImageBatch     : "viewer",
+  getProductImageCatalog   : "viewer",
   getAllProducts           : "viewer",
   getAllMasterDropdowns    : "viewer",
   getBrands                : "viewer",
@@ -3679,6 +3681,7 @@ var API_FUNCTIONS = {
   getProductCatalogPage     : getProductCatalogPage_,
   getProductCatalogFacets   : getProductCatalogFacets_,
   getProductImageBatch      : getProductImageBatch_,
+  getProductImageCatalog    : getProductImageCatalog_,
   getAllProducts            : getAllProducts_,
   getAllMasterDropdowns     : getAllMasterDropdowns_,
   getBrands                 : getBrands_,
@@ -3833,7 +3836,7 @@ function clientReadScopes_(name,args){
   var masters=['Master_Brands','Master_Categories','Master_Vendors','Master_Zones','Master_Cars'];
   var catalog=['Master_Products'].concat(masters),images=catalog.concat(['Product_Images']);
   var scopes={getBrands:['Master_Brands'],getCategories:['Master_Categories'],getVendorsFull:['Master_Vendors'],getZonesFull:['Master_Zones'],getCarsFull:['Master_Cars'],getCustomersFull:['Master_Customers'],
-    getAllMasterDropdowns:masters,getAllProducts:images,getProductCatalogPage:images,getProductCatalogFacets:catalog,getProductImageBatch:['Product_Images'],
+    getAllMasterDropdowns:masters,getAllProducts:images,getProductCatalogPage:images,getProductCatalogFacets:catalog,getProductImageBatch:['Product_Images'],getProductImageCatalog:['Product_Images'],
     getDashboardBootstrap:catalog.concat(['Stock_Movements','Purchase_Orders']),
     getStockMovementPage:catalog.concat(['Stock_Movements','Purchase_Orders']),getStockMovements:catalog.concat(['Stock_Movements','Purchase_Orders']),getStockMovementDetail:catalog.concat(['Stock_Movements','Purchase_Orders']),
     getPurchaseOrderPageData:images.concat(['Purchase_Orders']),getQuotationPageData:images.concat(['Master_Customers','Quotations']),getQuotationListData:['Quotations'],
@@ -3976,7 +3979,7 @@ function readFailureResponse_(error){
 function readRequestFailure_(){return Object.assign({},lastReadRequestFailure_||{success:false,code:'READ_BUSY',retryable:true,retryAfterMs:1000,message:'ระบบกำลังให้บริการคำขออื่น กรุณาลองอีกครั้ง'});}
 function allowReadRequest_(name,username){
  lastReadRequestFailure_=null;
- var limits={authoritativeRefresh:3,getProductById:120,getProductCatalogPage:120,getProductCatalogFacets:120,getProductImageBatch:120,getDashboardBootstrap:30,getDashboardDelta:120,getStockMovementPage:120,getStockMovements:60,getStockMovementDetail:120,getStockIssueCorrectionHistory:60,getStockIssueCorrectionPreview:30,getPurchaseOrderPageData:120,getAllProducts:60};
+  var limits={authoritativeRefresh:3,getProductById:120,getProductCatalogPage:120,getProductCatalogFacets:120,getProductImageBatch:120,getProductImageCatalog:12,getDashboardBootstrap:30,getDashboardDelta:120,getStockMovementPage:120,getStockMovements:60,getStockMovementDetail:120,getStockIssueCorrectionHistory:60,getStockIssueCorrectionPreview:30,getPurchaseOrderPageData:120,getAllProducts:60};
  if(!limits[name])return true;
  var key='read_rate_'+readCacheKey_(name+':'+username),lock=LockService.getScriptLock();
  lastReadRequestFailure_={success:false,code:'READ_BUSY',retryable:true,retryAfterMs:1000,message:'ระบบกำลังให้บริการคำขออื่น กรุณาลองอีกครั้ง'};

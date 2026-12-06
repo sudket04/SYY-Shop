@@ -41,6 +41,7 @@ window.respond=function(fn,args){
  if(fn==='saveTaxInvoice'){var d=args[0];window.savedInvoice=Object.assign({},fixtureInvoice,d,{id:d.docId||'TX2',invoiceNo:fixtureInvoice.invoiceNo,buyerBranch:d.buyerBranch||'ไม่ระบุ'});return {success:true,id:savedInvoice.id,invoice:savedInvoice,message:'saved'};}
  if(fn==='saveCustomer')return {success:true,id:'C2',data:{Customer_Name:args[0].customerName,Customer_Type:'ลูกค้าทั่วไป',Branch:args[0].branch,Address:args[0].address||''}};
  if(fn==='getProductImageBatch')return Object.fromEntries(args[0].map(id=>[id,{imageUrl:'',imageUrls:[],primaryImageIndex:0,imageUpdateTime:''}]));
+ if(fn==='getProductImageCatalog')return {images:{}};
  if(fn==='getZonesFull')return [{id:'Z1',Area:'A',Build:'โกดัง',Floor:'ชั้น 2',Rack_no:'R1',Rack_Level:''}];
  if(fn==='getAllMasterDropdowns')return {brands:[{id:'B1',Name:'B'}],categories:[{id:'CAT1',Name:'CAT'}],vendors:[{id:'V1',Name:'V'}],zones:[{id:'Z1',Name:'A (Rack R1)'}],cars:[]};
  if(fn==='getAllProducts')return args[0]&&args[0].includeMasters?{products:[fixtureProduct],masters:respond('getAllMasterDropdowns',[])}:[fixtureProduct];
@@ -1723,7 +1724,8 @@ async function main(){
     await p.route('**/slow-display-asset',r=>{heldAsset=r;});
     await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{const img=new Image();img.src='/slow-display-asset';document.body.appendChild(img);}));
     await p.goto('http://127.0.0.1:'+port+'/?file=Master_Products.html',{waitUntil:'domcontentloaded'});await p.locator('#productBody .view').first().waitFor();
-    assert.equal(await p.evaluate(()=>document.readyState),'interactive');assert.equal(await p.evaluate(()=>apiCalls.length),1);
+    assert.equal(await p.evaluate(()=>document.readyState),'interactive');
+    assert.deepEqual(await p.evaluate(()=>apiCalls.map(call=>call.fn)),['getAllProducts','getProductImageCatalog']);
     await p.evaluate(()=>{apiFailure='getAllMasterDropdowns';openEditModal('P1');});await p.waitForFunction(()=>!productMastersLoading);
     assert.match(await p.locator('#productBody').innerText(),/Test Part/);assert.equal(await p.locator('#productModal.active').count(),0);
     await p.evaluate(()=>{apiFailure='';openEditModal('P1');});await p.locator('#productModal.active').waitFor();assert.equal(await p.locator('#inp_productName').inputValue(),'Test Part');
@@ -1804,7 +1806,7 @@ async function main(){
     const p=await pageFor('StockIssue.html');await p.evaluate(()=>{fixtureMovements=[{id:'SI-legacy-1',docNo:'SI-legacy',billNo:'SI-20261019-0004',type:'OUT',productCode:'P1',productName:'Saved part',qty:1,unitPrice:0,hasUnitPrice:true,timestamp:new Date().toISOString()}];switchTab('history');});await p.waitForFunction(()=>document.querySelector('#mvBody .movement-link'));
     await p.locator('#mvSearchInput').fill('SI-20261019-0004');assert.equal(await p.locator('#mvBody .movement-link').innerText(),'SI-20261019-0004');await p.locator('#mvBody .movement-link').click();await p.waitForFunction(()=>document.getElementById('movementDetailBody').textContent.includes('SI-20261019-0004'));assert.equal(await p.evaluate(()=>apiCalls.find(x=>x.fn==='getStockMovementDetail').args[0]),'SI-legacy');assert.deepEqual(p.errors,[]);await p.close();
   });
-  await check('Product image badges need no table metadata RPC; detail verifies legacy rows and edit reuses metadata',async()=>{
+  await check('Product image badges and targeted fallback preserve the image gallery for view and edit',async()=>{
     const p=await pageFor('Master_Products.html');await p.evaluate(()=>{productsCache.forEach(p=>{p.imageDataLoaded=false;p.imageUrl='';p.imageUrls=[];});window.imageReads=0;const old=respond;respond=(fn,args,meta)=>{if(fn==='getProductImageBatch'){imageReads++;return {P1:{imageUrl:'https://example.invalid/detail.jpg',imageUrls:['https://example.invalid/detail.jpg'],imageUpdateTime:'image-v1',primaryImageIndex:0}};}return old(fn,args,meta);};apiHold='getProductImageBatch';filterAndRenderTable(true);});
     assert.equal(await p.locator('#productBody img').count(),0);assert.equal(await p.evaluate(()=>apiCalls.find(x=>x.fn==='getAllProducts').args[0].compact),true);assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getProductImageBatch').length),0);
     const badge=p.locator('#productBody .product-image-badge');
@@ -1978,16 +1980,38 @@ async function main(){
     await p.evaluate(()=>{DASH.year=2026;DASH.month=10;DASH.gran='m';const timestamp='2026-10-31T17:01:00Z';DASH.movements=[{id:'boundary',docNo:'B',billNo:'SI-20261101-0001',timestamp,ts:new Date(timestamp),type:'OUT',reason:'ขายหน้าร้าน',qty:1,unitPrice:10.25,costPrice:1,user:'original',productCode:'P1'}];dashBuildAggregates();dashOpenDoc('sales');});
     assert.equal(await p.evaluate(()=>dashPeriod().cur.salesValue),10.25);assert.match(await p.locator('#dashDrawerRoot tbody').innerText(),/01 พ.ย./);assert.match(await p.locator('#dashDrawerRoot tbody').innerText(),/00:01/);const detail=await p.evaluate(()=>syyMovementDetailHtml({docNo:'B',complete:true,movements:[{qty:1,unitPrice:10.25,hasUnitPrice:true,timestamp:'2026-10-31T17:01:00Z'}]}));assert.match(detail,/01 พ.ย./);assert.match(detail,/00:01/);const missing=await p.evaluate(()=>syyMovementDetailHtml({docNo:'B',complete:true,movements:[{qty:0,hasQty:false,unitPrice:0,hasUnitPrice:true,timestamp:null}]}));assert.match(missing,/ไม่ทราบจำนวนครบ/);assert.match(missing,/ไม่ระบุวันเวลา/);assert.doesNotMatch(missing,/฿ 0\.00/);assert.deepEqual(p.errors,[]);await foreign.close();
   });
-  await check('Loading UX products default to 50 rows without prefetch; detail and edit coalesce targeted metadata',async()=>{
-    const p=await pageFor('Master_Products.html');await p.route('https://images.invalid/**',route=>route.fulfill({status:200,contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><rect width="240" height="240" fill="#e8f3ff"/><path d="M60 80h120v90H60z" fill="#005088"/></svg>'}));await p.evaluate(()=>{
-      productImageCache.clear();productsCache=[];productCatalogLoaded=false;apiHold='getProductImageBatch';
-      const old=respond;respond=(fn,args)=>fn==='getAllProducts'?Array.from({length:50},(_,i)=>({...fixtureProduct,id:'P'+i,productCode:'P'+i,productName:'Part '+i,barcode:'',imageDataLoaded:false,imageUrl:'',imageUrls:[]})):fn==='getProductImageBatch'?Object.fromEntries(args[0].map(id=>[id,{imageUrl:'https://images.invalid/'+id+'.jpg',imageUrls:['https://images.invalid/'+id+'.jpg'],primaryImageIndex:0,imageUpdateTime:'image-v1'}])):old(fn,args);
+  await check('Product gallery preloads all pages and shares metadata with view and edit',async()=>{
+    const p=await pageFor('Master_Products.html');
+    const assets=new Set();
+    await p.route('https://images.invalid/**',route=>{
+      assets.add(new URL(route.request().url()).pathname);
+      return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>'});
+    });
+    await p.evaluate(()=>{
+      productImageCache.clear();productsCache=[];productCatalogLoaded=false;apiCalls=[];apiHold='getProductImageCatalog';
+      const old=respond, rows=Array.from({length:125},(_,i)=>({...fixtureProduct,id:'P'+i,productCode:'P'+i,productName:'Part '+i,barcode:'',hasImage:null,imageDataLoaded:false,imageUrl:'',imageUrls:[]}));
+      const images=Object.fromEntries(rows.filter((row,i)=>i%20===0||i===124).map(row=>{
+        const url='https://images.invalid/'+row.id+'.jpg';
+        return [row.id,{imageUrl:url,imageUrls:[url],primaryImageIndex:0,imageUpdateTime:'image-v1',productName:'Do not overwrite'}];
+      }));
+      respond=(fn,args)=>fn==='getAllProducts'?rows:fn==='getProductImageCatalog'?{images}:old(fn,args);
       syyReadFresh=true;loadTable(true);syyReadFresh=false;
-    });await p.waitForFunction(()=>!productLoading);assert.equal(await p.locator('#productBody tr').count(),50);assert.equal(await p.locator('#productPageSize').inputValue(),'50');assert.equal(await p.evaluate(()=>pageSize),50);assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getProductImageBatch').length),0);
+    });
+    await p.waitForFunction(()=>!productLoading&&apiPending.length===1);
+    assert.equal(await p.locator('#productBody tr').count(),50);
     await p.evaluate(()=>openViewModal('P0'));await p.locator('#viewProductModal.active').waitFor();assert.equal(await p.locator('#viewProductName').innerText(),'Part 0');assert(await p.locator('#viewImgBox .sk').count()>0);
-    await p.evaluate(()=>{closeModal('viewProductModal');openEditModal('P0');});await p.locator('#productModal.active').waitFor();assert.equal(await p.locator('#inp_productName').inputValue(),'Part 0');assert(await p.locator('#productImageSlots .sk').count()>0);assert.equal(await p.locator('#productImageSlots>.syy-skeleton-block').evaluate(el=>el.getBoundingClientRect().width>=el.parentElement.clientWidth-2),true);assert.equal(await p.locator('#modalBtnSave').isEnabled(),true);await p.locator('#productImageSlots').scrollIntoViewIfNeeded();await p.waitForTimeout(200);await p.screenshot({path:path.join(output,'product-edit-images-loading.png')});await p.locator('#inp_productName').fill('User draft');
+    await p.evaluate(()=>{closeModal('viewProductModal');openEditModal('P0');});await p.locator('#productModal.active').waitFor();assert.equal(await p.locator('#inp_productName').inputValue(),'Part 0');assert(await p.locator('#productImageSlots .sk').count()>0);await p.locator('#inp_productName').fill('User draft');
     await p.evaluate(()=>{apiHold='';apiPending.shift()();});await p.waitForFunction(()=>productImagesReady);assert.equal(await p.locator('#inp_productName').inputValue(),'User draft');assert.equal(await p.evaluate(()=>productImageUrls[0]),'https://images.invalid/P0.jpg');assert.equal(await p.evaluate(()=>syyDraftDirty('product')),true);await p.locator('#inp_productName').fill('Part 0');assert.equal(await p.evaluate(()=>syyDraftDirty('product')),false);
-    await p.evaluate(()=>{closeProductModal(true);openViewModal('P0');filterAndRenderTable(true);});assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getProductImageBatch').length),1);assert.equal(await p.locator('#productBody img').count(),0);assert.equal(await p.evaluate(()=>apiCalls.some(x=>/^(save|delete|commit)/.test(x.fn))),false);await p.locator('#viewImgBox .syy-image-pending').waitFor({state:'detached'});await p.waitForTimeout(200);await p.screenshot({path:path.join(output,'product-100-prefetched-detail.png')});assert.deepEqual(p.errors,[]);await p.close();
+    await p.waitForFunction(()=>productImageQueue.length===0&&activeImagePreloads===0);
+    assert.equal(assets.size,8);
+    assert(assets.has('/P124.jpg'));
+    await p.evaluate(()=>{closeProductModal(true);openViewModal('P124');});
+    assert.equal(await p.locator('#viewImgBox .sk').count(),0);
+    assert.equal(await p.locator('#viewProductName').innerText(),'Part 124');
+    assert.equal(await p.evaluate(()=>productsCache.every(row=>row.imageDataLoaded)),true);
+    assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getProductImageCatalog').length),1);
+    assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getProductImageBatch').length),0);
+    assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Loading UX image failures keep text usable, require explicit retry and never reopen a closed product',async()=>{
     const p=await pageFor('Master_Products.html');await p.evaluate(()=>{productsCache[0].imageDataLoaded=false;productImageCache.clear();apiHold='getProductImageBatch';openViewModal('P1');});await p.waitForFunction(()=>apiPending.length===1);await p.evaluate(()=>{closeModal('viewProductModal');apiFailure='getProductImageBatch';apiHold='';apiPending.shift()();});assert.equal(await p.locator('#viewProductModal.active').count(),0);assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getProductImageBatch').length),1);
