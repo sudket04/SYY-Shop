@@ -32,7 +32,7 @@
   .search-wrap .ico{position:absolute;left:14px;top:50%;transform:translateY(-50%);font-size:15px;color:var(--faint);pointer-events:none}
   .search-input{width:100%;border:2px solid #cbd5e1;border-radius:10px;padding:11px 14px 11px 38px;font-family:'Noto Sans Thai','Inter',system-ui,sans-serif;font-size:14px;outline:none;background:#fff;transition:.15s}
   .search-input:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(0,80,136,.12)}
-  .result-list{display:flex;flex-direction:column;gap:6px;max-height:380px;overflow-y:auto;margin-top:4px}
+  .result-list{display:flex;flex-direction:column;gap:6px;max-height:380px;overflow-y:auto;overscroll-behavior:contain;margin-top:4px}
   .res-row{border:1px solid var(--line);border-radius:8px;padding:9px 11px;display:flex;gap:10px;align-items:center;background:#fff;cursor:pointer}
   .res-row:hover,.res-row.sel{border-color:var(--primary);background:#f0f9ff}
   .res-row.out{opacity:.6;cursor:not-allowed}
@@ -52,7 +52,6 @@
   .part-genuine{background:#dbeafe;color:#1e40af}
   .part-copy{background:var(--warn-bg);color:#92400e}
   .btn-add-mini{background:var(--primary-soft);color:var(--primary);border:none;border-radius:7px;padding:6px 11px;font-size:12px;font-weight:600;cursor:pointer;font-family:'Noto Sans Thai','Inter',system-ui,sans-serif;flex-shrink:0}
-  .res-row.sel .btn-add-mini{background:var(--primary);color:#fff}
 
   .item-basket-head{display:grid;grid-template-columns:1fr 92px 110px 110px 32px;gap:8px;padding:0 4px 6px;font-size:11px;font-weight:600;color:var(--faint);text-transform:uppercase;letter-spacing:.5px}
   .item-basket-row{display:grid;grid-template-columns:1fr 92px 110px 110px 32px;gap:8px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line-soft)}
@@ -214,7 +213,7 @@
       <div class="section-label">รายการสินค้า <span id="lineCountLabel">(0 รายการ · 0 ชิ้น)</span></div>
       <div class="search-wrap">
         <span class="ico">⌕</span>
-        <input type="text" id="searchInput" class="search-input" placeholder="ค้นหา/สแกน ชื่อ · รหัส · P/N · บาร์โค้ด แล้วเลือกจากรายการด้านล่าง" oninput="onSearchInput()" onkeydown="onSearchKey(event)">
+        <input type="text" id="searchInput" class="search-input" aria-label="ค้นหาหรือสแกนสินค้า" aria-describedby="resultCount" autocomplete="off" placeholder="ค้นหา/สแกน ชื่อ · รหัส · P/N · บาร์โค้ด แล้วเลือกจากรายการด้านล่าง" oninput="onSearchInput()" onkeydown="onSearchKey(event)">
       </div>
 
       <div class="pill-row">
@@ -231,7 +230,7 @@
         </span>
       </div>
 
-      <div class="result-count" id="resultCount"></div>
+      <div class="result-count" id="resultCount" aria-live="polite"></div>
       <div class="result-list" id="resultList"></div>
 
       <div class="item-basket-head" style="margin-top:14px">
@@ -302,6 +301,8 @@ var USER_ROLE = "<?= userRole ?>";
 var customers = [], products = [], quotations = [], sellerInfo = {}, marginMin = 15, statuses = [];
 var basket = [];             // {productCode, productName, partNumber, qty, unitPrice, costPrice, stock}
 var results = [], selIdx = 0, searchTimer = null;
+var resultRenderedCount = 0, RESULT_BATCH_SIZE = 100;
+var renderedResultScope = '', selectedProductCode = null;
 var stockFilter = 'all';
 var editingDocId = null;
 var editingQuoteVersion = "";
@@ -323,11 +324,12 @@ var STATUS_CLASS = {
 
 syyOnReady( function () {
   document.getElementById('inpQuoteDate').value = businessDate();
+  document.getElementById('resultList').addEventListener('scroll', onResultListScroll, {passive:true});
   loadPageData();
 });
 
 document.addEventListener('keydown', function (e) {
-  if(e.key==='F2'&&syyModalStack.at(-1)?.element.id==='quoteModal'){e.preventDefault();document.getElementById('searchInput').focus();}
+  if(e.key==='F2'&&syyModalStack.at(-1)?.element.id==='quoteModal'){e.preventDefault();focusQuoteSearch();}
 });
 
 /* ═══ Data ═══ */
@@ -484,8 +486,11 @@ function buildCategoryFilter() {
   });
   cats.sort(function (a, b) { return a.localeCompare(b, 'th'); });
   var sel = document.getElementById('filterCategory');
+  var previous = sel.value;
   sel.innerHTML = '<option value="">หมวดหมู่: ทั้งหมด</option>' +
     cats.map(function (c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('');
+  if (cats.includes(previous)) sel.value = previous;
+  if (window.SYYSelect) SYYSelect.refresh(sel);
 }
 
 function setStockFilter(v, el) {
@@ -496,32 +501,64 @@ function setStockFilter(v, el) {
 }
 
 function onSearchInput() {
+  selectedProductCode = null;
+  selIdx = 0;
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(function () { selIdx = 0; renderResults(); }, 150);
+  searchTimer = setTimeout(renderResults, 150);
 }
 function onSearchKey(e) {
-  if (e.key === 'ArrowDown') { e.preventDefault(); moveSel(1); }
-  else if (e.key === 'ArrowUp') { e.preventDefault(); moveSel(-1); }
-  else if (e.key === 'Enter') {
-    e.preventDefault();
-    // ★ FIX: เครื่องยิงบาร์โค้ดพิมพ์เร็วมากแล้วส่ง Enter ตามทันที เร็วกว่า debounce 150ms ของ
-    //   onSearchInput() — ถ้าไม่ flush ก่อน results ที่อ่านตรงนี้จะเป็นผลค้นหาของคำก่อนหน้า
-    //   ทำให้เพิ่มสินค้าผิดตัวหรือไม่เพิ่มอะไรเลยแบบเงียบๆ (อาการ "สแกนแล้วไม่ติด")
-    clearTimeout(searchTimer);
-    selIdx = 0;
-    renderResults();
-    var q = document.getElementById('searchInput').value.trim();
-    if (results[selIdx]) {
-      addToBasket(results[selIdx].productCode);
-    } else if (q) {
-      swyWarning('ไม่พบสินค้า', 'ไม่พบสินค้าที่ตรงกับ "' + esc(q) + '" กรุณาตรวจสอบบาร์โค้ด/รหัสอีกครั้ง');
-    }
+  if (e.isComposing || e.keyCode === 229 || !['ArrowDown','ArrowUp','Enter'].includes(e.key)) return;
+  e.preventDefault();
+  // A scanner can send Enter before the search debounce has completed.
+  if (searchTimer !== null || renderedResultScope !== JSON.stringify(quoteResultScope())) renderResults();
+  if (e.key !== 'Enter') {
+    moveSel(e.key === 'ArrowDown' ? 1 : -1);
+    return;
+  }
+  if (e.repeat || quotationSaving) return;
+  var query = document.getElementById('searchInput').value.trim();
+  var scan = query.toLowerCase();
+  var selected = selectedProductCode !== null && results[selIdx]?.productCode === selectedProductCode ? results[selIdx] : null;
+  var exact = !selected && scan ? results.filter(function(p) {
+    return [p.productCode,p.barcode,p.partNumber].some(function(value) {
+      return value != null && String(value).trim().toLowerCase() === scan;
+    });
+  }) : [];
+  var chosen = selected || (exact.length === 1 ? exact[0] : results.length === 1 ? results[0] : null);
+  if (chosen) {
+    addToBasket(chosen.productCode);
+  } else if (results.length) {
+    document.getElementById('resultCount').textContent = 'พบหลายรายการ · ใช้ ↑ ↓ แล้วกด Enter หรือคลิก + เพิ่มสินค้า';
+  } else if (query) {
+    swyWarning('ไม่พบสินค้า', 'ไม่พบสินค้าที่ตรงกับ "' + esc(query) + '" กรุณาตรวจสอบบาร์โค้ด/รหัสอีกครั้ง');
   }
 }
 function moveSel(delta) {
   if (!results.length) return;
-  selIdx = Math.max(0, Math.min(results.length - 1, selIdx + delta));
-  renderResults();
+  selectQuoteResult(Math.max(0, Math.min(results.length - 1, selIdx + delta)));
+}
+function selectQuoteResult(index, keepInView) {
+  var list = document.getElementById('resultList');
+  var previous = list.children[selIdx];
+  selIdx = index;
+  selectedProductCode = results[index].productCode;
+  if (index >= resultRenderedCount) appendQuoteResultRows(resultRenderedCount + RESULT_BATCH_SIZE);
+  previous?.classList.remove('sel');
+  var row = list.children[index];
+  row.classList.add('sel');
+  if (keepInView === false) return;
+  var bounds = list.getBoundingClientRect(), item = row.getBoundingClientRect();
+  if (item.top < bounds.top + 8) list.scrollTop += item.top - bounds.top - 8;
+  else if (item.bottom > bounds.bottom - 8) list.scrollTop += item.bottom - bounds.bottom + 8;
+}
+function focusQuoteSearch(preventScroll) {
+  var input = document.getElementById('searchInput');
+  input.focus({preventScroll:preventScroll === true});
+  input.select();
+}
+function quoteResultScope() {
+  return [document.getElementById('searchInput').value.toLowerCase().trim(), stockFilter,
+    document.getElementById('filterCategory').value, document.getElementById('filterPartType').value];
 }
 function stockRank(p) { return num(p.currentStock) > 0 ? 0 : 1; } // มีของ (0) ขึ้นก่อน หมด (1)
 function scoreProduct(p, terms) {
@@ -543,17 +580,26 @@ function scoreProduct(p, terms) {
 }
 
 function renderResults() {
-  var q = document.getElementById('searchInput').value.toLowerCase().trim();
+  clearTimeout(searchTimer);
+  searchTimer = null;
+  var scope = quoteResultScope(), nextScope = JSON.stringify(scope);
+  var changed = renderedResultScope !== nextScope;
+  if (changed) {
+    renderedResultScope = nextScope;
+    selectedProductCode = null;
+    selIdx = 0;
+  }
+  var [q, stock, category, partType] = scope;
   var terms = q ? q.split(/\s+/) : [];
-  var category = document.getElementById('filterCategory').value;
-  var partType = document.getElementById('filterPartType').value;
   var listEl  = document.getElementById('resultList');
   var countEl = document.getElementById('resultCount');
+  var limit = changed ? RESULT_BATCH_SIZE : Math.max(RESULT_BATCH_SIZE, resultRenderedCount);
+  var scrollTop = changed ? 0 : listEl.scrollTop;
 
   var pool = products.filter(function (p) {
     var st = num(p.currentStock);
-    if (stockFilter === 'instock' && st <= 0) return false;
-    if (stockFilter === 'low' && st > num(p.minStock)) return false;
+    if (stock === 'instock' && st <= 0) return false;
+    if (stock === 'low' && st > num(p.minStock)) return false;
     if (partType && p.partType !== partType) return false;
     if (category && p.categoryName !== category) return false;
     return true;
@@ -576,23 +622,41 @@ function renderResults() {
       return String(a.productName || '').localeCompare(String(b.productName || ''), 'th');
     });
   }
-  if (selIdx >= results.length) selIdx = 0;
+  if (selectedProductCode !== null) {
+    selIdx = results.findIndex(function(p) { return p.productCode === selectedProductCode; });
+    if (selIdx < 0) selectedProductCode = null;
+  }
+  if (selIdx < 0 || selIdx >= results.length) selIdx = 0;
 
-  if (!products.length) { countEl.innerText = 'ยังไม่มีข้อมูลสินค้าในระบบ'; listEl.innerHTML = ''; return; }
+  listEl.replaceChildren();
+  resultRenderedCount = 0;
+  if (!products.length) { countEl.innerText = 'ยังไม่มีข้อมูลสินค้าในระบบ'; return; }
   if (!results.length) {
     countEl.innerText = 'ไม่พบสินค้าที่ตรงเงื่อนไข';
     listEl.innerHTML = '<div style="padding:10px;font-size:12.5px;color:var(--faint)">📭 ลองพิมพ์เฉพาะรหัส P/N หรือลดตัวกรองลง</div>';
     return;
   }
-  countEl.innerHTML = 'พบ ' + results.length + ' รายการ — เลือกด้วย ↑ ↓ แล้วกด Enter';
-
-  listEl.innerHTML = results.map(function (p, i) {
+  appendQuoteResultRows(Math.max(limit, selIdx + 1));
+  listEl.scrollTop = scrollTop;
+}
+function onResultListScroll() {
+  var list = document.getElementById('resultList');
+  if (list.scrollHeight - list.scrollTop - list.clientHeight <= 160) {
+    appendQuoteResultRows(resultRenderedCount + RESULT_BATCH_SIZE);
+  }
+}
+function appendQuoteResultRows(limit) {
+  var start = resultRenderedCount, end = Math.min(results.length, limit);
+  if (start >= end) return;
+  var list = document.getElementById('resultList');
+  list.insertAdjacentHTML('beforeend', results.slice(start, end).map(function (p, localIndex) {
+    var i = start + localIndex;
     var st = num(p.currentStock), mn = num(p.minStock);
     var stCls = st <= 0 ? 'badge-mute' : (st <= mn ? 'badge-danger' : 'badge-ok');
     var stTxt = st <= 0 ? 'หมด' : (st <= mn ? 'เหลือ ' + st : 'คงเหลือ ' + st);
     var partTxt = p.partType === 'แท้' ? '<span class="part-badge part-genuine">แท้</span>'
                 : p.partType === 'เทียบ' ? '<span class="part-badge part-copy">เทียบ</span>' : '';
-    return '<div class="res-row' + (i === selIdx ? ' sel' : '') + '" onclick="addToBasket(\'' + escJs(p.productCode) + '\')">' +
+    return '<div class="res-row' + (i === selIdx ? ' sel' : '') + '" data-product-code="' + esc(p.productCode) + '" onclick="addToBasket(\'' + escJs(p.productCode) + '\')">' +
       '<div class="res-main">' +
         '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
           '<span class="res-name">' + esc(p.productName) + '</span>' + partTxt +
@@ -609,13 +673,17 @@ function renderResults() {
         '<div>' + money(p.sellingPrice) + '</div>' +
         '<span class="badge ' + stCls + '" style="font-size:10.5px">' + stTxt + '</span>' +
       '</div>' +
-      '<button class="btn-add-mini" type="button" onclick="event.stopPropagation();addToBasket(\'' + escJs(p.productCode) + '\')">+ เพิ่ม</button>' +
+      '<button class="btn-add-mini" type="button" onclick="event.stopPropagation();addToBasket(\'' + escJs(p.productCode) + '\')">+ เพิ่มสินค้า</button>' +
     '</div>';
-  }).join('');
+  }).join(''));
+  resultRenderedCount = end;
+  document.getElementById('resultCount').textContent = 'พบ ' + results.length + ' รายการ · แสดง ' + end +
+    ' รายการ' + (end < results.length ? ' · เลื่อนเพื่อดูเพิ่ม' : '') + ' · ใช้ ↑ ↓ แล้วกด Enter';
 }
 
 /* ═══ ตะกร้ารายการ ═══ */
 function addToBasket(code) {
+  if (quotationSaving) return;
   var p = products.find(function (x) { return x.productCode === code; });
   if (!p) return;
   var line = basket.find(function (b) { return b.productCode === code; });
@@ -626,11 +694,10 @@ function addToBasket(code) {
       qty: 1, unitPrice: num(p.sellingPrice), costPrice: num(p.costPrice), stock: num(p.currentStock)
     });
   }
-  document.getElementById('searchInput').value = '';
-  document.getElementById('resultList').innerHTML = '';
-  results = [];
+  var index = results.findIndex(function(p) { return p.productCode === code; });
+  if (index >= 0 && index < resultRenderedCount) selectQuoteResult(index, false);
   renderBasket();
-  document.getElementById('searchInput').focus();
+  focusQuoteSearch(true);
 }
 function removeLine(code) { basket = basket.filter(function (b) { return b.productCode !== code; }); renderBasket(); }
 function changeQty(code, delta) {

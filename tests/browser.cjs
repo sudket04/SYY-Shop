@@ -614,6 +614,66 @@ async function main(){
     const totals=await p.evaluate(()=>currentTotals());assert.equal(totals.marginPct,26);
     await p.screenshot({path:path.join(output,'quotation-desktop.png')});assert.deepEqual(p.errors,[]);await p.close();
   });
+  await check('Quotation continuous picker keeps the search and negotiated price while selecting or scanning more items',async()=>{
+    const p=await pageFor('Quotation.html');
+    await p.locator('#btnAddQuote').click();
+    await p.evaluate(()=>{
+      products=[
+        {...fixtureProduct,productCode:'P1',productName:'Test Part A',barcode:'BC1',partNumber:'DUP'},
+        {...fixtureProduct,productCode:'P2',productName:'Test Part B',barcode:'BC2',partNumber:'DUP'},
+        {...fixtureProduct,productCode:'P3',productName:'Test Part C',barcode:'BC3',currentStock:0}
+      ];
+      renderResults();
+    });
+    const input=p.locator('#searchInput'),list=p.locator('#resultList');
+    const calls=await p.evaluate(()=>apiCalls.length);
+    await input.fill('DUP');
+    await input.press('Enter');
+    assert.equal(await p.evaluate(()=>basket.length),0);
+    assert.match(await p.locator('#resultCount').innerText(),/พบหลายรายการ/);
+    await input.press('ArrowDown');
+    await input.press('Enter');
+    assert.equal(await p.evaluate(()=>basket[0].productCode),'P2');
+    assert.equal(await input.inputValue(),'DUP');
+    assert.equal(await list.locator('.res-row').count(),2);
+    assert.equal(await p.evaluate(()=>{const field=document.getElementById('searchInput');return document.activeElement===field&&field.selectionEnd===field.value.length&&field.selectionStart===0;}),true);
+    await p.locator('#itemBasket .price-input').fill('150.25');
+    await list.locator('[data-product-code="P1"] .btn-add-mini').click();
+    assert.equal(await input.inputValue(),'DUP');
+    await input.fill('BC3');
+    await input.press('Enter');
+    await input.fill('BC2');
+    await input.press('Enter');
+    assert.deepEqual(await p.evaluate(()=>basket.map(x=>[x.productCode,x.qty,x.unitPrice])),[['P2',2,150.25],['P1',1,200],['P3',1,200]]);
+    assert.equal(await p.evaluate(()=>apiCalls.length),calls);
+    assert.deepEqual(p.errors,[]);
+    await p.close();
+  });
+  await check('Quotation continuous picker reveals 10,000 local results in batches without resetting scroll',async()=>{
+    const p=await pageFor('Quotation.html');
+    await p.locator('#btnAddQuote').click();
+    await p.evaluate(()=>{
+      products=Array.from({length:10000},(_,i)=>({...fixtureProduct,productCode:'Q'+i,productName:'Part '+String(i).padStart(5,'0')}));
+      renderResults();
+      window.firstQuoteResult=document.querySelector('#resultList .res-row');
+    });
+    const list=p.locator('#resultList'),input=p.locator('#searchInput');
+    assert.equal(await list.locator('.res-row').count(),100);
+    assert.equal(await p.evaluate(()=>results.length),10000);
+    const calls=await p.evaluate(()=>apiCalls.length);
+    await list.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+    await p.waitForFunction(()=>resultRenderedCount>=200);
+    await p.evaluate(()=>{selIdx=resultRenderedCount-1;});
+    await input.press('ArrowDown');
+    assert(await p.evaluate(()=>resultRenderedCount>selIdx));
+    const selection=await p.evaluate(()=>({code:results[selIdx].productCode,scroll:document.getElementById('resultList').scrollTop}));
+    await input.press('Enter');
+    assert.equal(await p.evaluate(()=>basket[0].productCode),selection.code);
+    assert(await list.evaluate((el,scroll)=>el.firstElementChild===window.firstQuoteResult&&el.scrollTop>=scroll,selection.scroll));
+    assert.equal(await p.evaluate(()=>apiCalls.length),calls);
+    assert.deepEqual(p.errors,[]);
+    await p.close();
+  });
   await check('Quotation quick customer add/cancel preserves draft, uses single save and selects returned customer',async()=>{
     const p=await pageFor('Quotation.html');await p.locator('#btnAddQuote').click();await p.evaluate(()=>{addToBasket('P1');document.getElementById('inpNote').value='Draft note';openQuickAddCustomer();});
     await p.locator('#qcName').fill('Quick Buyer');await p.locator('#qcAddress').fill('Quick address');
