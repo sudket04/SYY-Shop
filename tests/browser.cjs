@@ -1153,6 +1153,7 @@ async function main(){
   });
   await check('Long Thai multi-page print keeps saved totals and complete item numbering without overflowing A4',async()=>{
     const p=await pageFor('Master_Tax_Invoice.html');
+    const documentTitle='ใบกำกับภาษี/ใบส่งของ (ต้นฉบับ)';
     const footerFits=page=>page.evaluate(el=>{
       const rect=el.getBoundingClientRect(),footer=el.querySelector('.invoice-page-end').getBoundingClientRect();
       const table=el.querySelector('.print-items-table').getBoundingClientRect();
@@ -1161,10 +1162,12 @@ async function main(){
     await p.evaluate(()=>openViewModal('TX1'));
     const single=p.locator('#printArea .a4-page');
     assert.equal(await single.count(),1);
-    assert.deepEqual((await single.locator('.print-totals-table .line').allTextContents()).map(s=>s.trim()),['ราคา100.00','ภาษีมูลค่าเพิ่ม7.00','ยอดสุทธิ107.00']);
+    assert.equal(await single.locator('.print-doc-title').textContent(),documentTitle);
+    assert.deepEqual((await single.locator('.print-totals-table .line').allTextContents()).map(s=>s.trim()),['มูลค่าสินค้า100.00','ภาษีมูลค่าเพิ่ม7.00','ยอดสุทธิ107.00']);
     assert(await footerFits(single));
     await p.evaluate(()=>{closeViewModal();window.longInvoice=Object.assign({},fixtureInvoice,{items:Array.from({length:40},(_,i)=>({name:'สินค้า '+i+' '+('ชื่ออะไหล่ภาษาไทยยาวมาก '.repeat(20)),qty:0.5,unit:'ชิ้น',unitPrice:100})),subtotal:2000,vatAmount:140,grandTotal:2140});openViewModal('TX1',longInvoice);longInvoice.grandTotal=999999;});
     const pages=p.locator('#printArea .a4-page');assert((await pages.count())>3);
+    assert.deepEqual(await pages.locator('.print-doc-title').allTextContents(),Array(await pages.count()).fill(documentTitle));
     assert.equal(await p.evaluate(()=>currentPrintInvoice.grandTotal),2140);
     const numbers=await p.locator('#printArea tbody .col-no').allTextContents();assert.deepEqual(numbers.map(Number),Array.from({length:40},(_,i)=>i+1));
     assert.match(await p.locator('#printArea').innerText(),/2,140/);for(const page of await pages.all())assert((await page.evaluate(el=>el.scrollHeight))<=1130);

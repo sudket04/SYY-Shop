@@ -1322,7 +1322,7 @@ function buildA4Page(item, pageItems, pageNo, totalPages, isLastPage,offset) {
       '<div class="print-totals-row">' +
         '<div class="print-baht-text">' + numberToThaiText(item.grandTotal) + '</div>' +
         '<div class="print-totals-table">' +
-          '<div class="line"><span>ราคา</span><span>' + fmtMoneyPlain(item.subtotal) + '</span></div>' +
+          '<div class="line"><span>มูลค่าสินค้า</span><span>' + fmtMoneyPlain(item.subtotal) + '</span></div>' +
           '<div class="line"><span>ภาษีมูลค่าเพิ่ม</span><span>' + fmtMoneyPlain(item.vatAmount) + '</span></div>' +
           '<div class="line grand"><span>ยอดสุทธิ</span><span>' + fmtMoneyPlain(item.grandTotal) + '</span></div>' +
         '</div>' +
@@ -1336,7 +1336,7 @@ function buildA4Page(item, pageItems, pageNo, totalPages, isLastPage,offset) {
     '<div class="print-head">' +
       '<div class="print-logo"><img src="' + COMPANY_LOGO_BASE64 + '" alt="โลโก้บริษัท"></div>' +
       '<div class="print-head-center">' +
-        '<div class="print-doc-title">ใบกำกับภาษี/ใบเสร็จรับเงิน (ต้นฉบับ)</div>' +
+        '<div class="print-doc-title">ใบกำกับภาษี/ใบส่งของ (ต้นฉบับ)</div>' +
         '<div class="print-company-name">' + esc(sellerInfo.name) + '  (' + esc(sellerInfo.branch) + ')</div>' +
         '<div class="print-company-line">' + esc(sellerInfo.address) + '</div>' +
         '<div class="print-company-line">เลขประจำตัวผู้เสียภาษีอากร ' + esc(sellerInfo.taxId) + '</div>' +
