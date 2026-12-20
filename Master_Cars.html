@@ -244,7 +244,9 @@
     var tbody=document.getElementById('tbodyMain');
     if(!masterDisplayPager)masterDisplayPager=syyDisplayPager({body:tbody,key:TABLE_KEY,defaultSize:25,render:renderRows});
     syyDelegateActions(tbody,{edit:openEditModal,remove:confirmDelete});
+    var matchingRows=rows;
     rows=masterDisplayPager.window(rows,JSON.stringify([q,XLF.snapshot(TABLE_KEY)]));
+    syyMasterGrid(tbody,TABLE_KEY,COLS,cache,matchingRows,rows);
     if(!rows.length){
       tbody.innerHTML = cache.length
         ? emptyStateHtml(9,{ title:'ไม่พบรายการที่ตรงกับที่ค้นหา', sub:'ลองลดคำค้นหรือล้างตัวกรอง',
@@ -259,7 +261,7 @@
       var year = it._year ? '<span class="chip-model">'+esc(it._year)+'</span>' : '<span class="cell-empty">—</span>';
       return '<tr data-row-key="'+esc(it.id)+'">'+
         '<td class="text-center"><span class="rownum">'+(masterDisplayPager.offset()+i+1)+'</span></td>'+
-        '<td><span class="chip-code">'+esc(it._code)+'</span></td>'+
+        '<td><button class="chip-code" type="button" title="ดูรายละเอียด" data-grid-view>'+esc(it._code)+'</button></td>'+
         '<td>'+modelCode+'</td>'+
         '<td style="font-weight:500;color:var(--ink)">'+esc(it._brand||'—')+'</td>'+
         '<td>'+esc(it._model||'—')+'</td>'+

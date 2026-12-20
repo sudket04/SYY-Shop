@@ -857,7 +857,11 @@
       summaryEl.classList.remove('show');
     }
 
+    const matches=list;
     if(documentPager)list=documentPager.window(list,historyStatusFilter+JSON.stringify(XLF.snapshot('orders')));
+    syyListGrid(tbody,{key:'orders',columns:purchaseColumns.map(c=>c.col==='status'?
+      {...c,value:r=>STATUS_LABELS[r.status]||r.status}:c),all:purchaseOrders,filtered:matches,page:list,
+      scope:'ทั้งหมดในช่วงที่เลือก',pager:documentPager,open:r=>openDetailModal(r.poId)});
     if (!list.length) {
       tbody.innerHTML=emptyStateHtml(8,{title:purchaseOrders.length?'ไม่พบรายการที่ตรงกับตัวกรอง':'ไม่พบประวัติการสั่งซื้อ'});
       syyTableCards(tbody);

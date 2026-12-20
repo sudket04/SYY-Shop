@@ -13,6 +13,25 @@ function fixture(n=10000){
  s.c.UrlFetchApp.fetch=(url,o={})=>{const r=fetch(url,o);if(r.getResponseCode()===200){const b=JSON.parse(r.getContentText()),docs=url.endsWith(':batchGet')?b.filter(x=>x.found).map(x=>x.found):o.method==='get'?(b.documents||(b.name?[b]:[])):[];for(const d of docs){const col=d.name.split('/documents/')[1].split('/')[0];s.reads[col]=(s.reads[col]||0)+1;}}return r;};
  return s;
 }
+test('preview, compact and detail agree on legacy car lists and storage levels; warm preview avoids a second query',()=>{
+ const s=fixture(3);
+ s.docs.get('Master_Products/P00000').fields.Car_IDs={stringValue:'CAR1, CAR2,CAR1'};
+ s.put('Master_Cars/CAR2',{Brand:'Ford',Model:'Ranger',Model_Code:'R7',Year:'2020'});
+ s.put('Master_Zones/Z1',{Area:'คลัง',Rack_Level:'3'});
+ const opts={previewOnly:true,cursorMode:true,pageSize:100,includeImages:false};
+ const first=s.c.getProductCatalogPage_(opts).products[0];
+ const catalog=s.c.unpackProductCatalog_(s.c.getAllProducts_({compact:true,includeImageStatus:true}));
+ const calls=s.calls.length;
+ assert.equal(s.c.getProductCatalogPage_(opts).previewSkipped,true);
+ assert.equal(s.calls.length,calls);
+ for(const row of [first,catalog[0],s.c.getProductById_('P00000')]){
+  assert.deepEqual(plain(row.carIds),['CAR1','CAR2']);
+  assert.match(row.carModel,/Ford Ranger.*R7/);
+  assert.match(row.zoneName,/คลัง.*ระดับ 3/);
+ }
+ assert.equal(s.c.getProductCatalogPage_({search:'ระดับ 3',includeImages:false}).total,3);
+ assert.equal(s.commits.length,0);
+});
 test('product pages carry verified and unknown image status without requesting any gallery metadata',()=>{
  const s=fixture(3);
  s.docs.get('Master_Products/P00000').fields.Has_Image={booleanValue:true};

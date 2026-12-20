@@ -833,7 +833,11 @@ function renderUserRows() {
 
   var tbody = document.getElementById('userBody');
   if(!userDisplayPager)userDisplayPager=syyDisplayPager({body:tbody,key:'users',defaultSize:25,render:renderUserRows});
+  var matchingUsers=rows;
   rows=userDisplayPager.window(rows,JSON.stringify(XLF.snapshot('users')));
+  syyListGrid(tbody,{key:'users',start:1,all:usersCache,filtered:matchingUsers,page:rows,columns:[
+    {col:'username',label:'ชื่อผู้ใช้'},{col:'fullName',label:'ชื่อ'},{col:'email',label:'อีเมล'},
+    {col:'role',label:'สิทธิ์',value:r=>ROLE_LABEL[r.role]||r.role},{col:'status',label:'สถานะ'}]});
   tbody.innerHTML = '';
   if (!rows.length) {
     tbody.innerHTML = '<tr class="empty-row"><td colspan="7">📭 ' +

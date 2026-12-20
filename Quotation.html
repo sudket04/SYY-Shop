@@ -1142,11 +1142,18 @@ function renderList() {
   document.getElementById('xlfSummaryText').textContent='กรองอยู่ '+rows.length+' จาก '+quotations.length+' รายการ';
   document.getElementById('recordCount').textContent=(documentPager&&documentPager.hasMore()?'โหลดแล้ว ':'ในช่วงที่เลือก ')+quotations.length+' รายการ';
   var body = document.getElementById('listBody');
+  const matches=rows;
+  rows=documentPager?documentPager.window(rows,JSON.stringify([listStatusFilter,XLF.snapshot('quote')])):rows;
+  const columns=quoteColumns.concat({col:'status',label:'สถานะ'});
+  syyListGrid(body,{key:'quotes',start:1,columns,all:quotations,filtered:matches,page:rows,pager:documentPager,
+    scope:'ทั้งหมดในช่วงที่เลือก',open:q=>syyGridDetails(q,columns.concat({
+      col:'items',label:'รายการสินค้า',value:r=>(r.items||[]).map((it,i)=>
+        (i+1)+'. '+(it.productCode||'')+' '+it.productName+' · '+it.qty+' × '+money(it.unitPrice)).join('\n')
+    }),'ใบเสนอราคา '+q.quoteNo)});
   if (!rows.length) {
     body.innerHTML = emptyStateHtml(7, { icon: '📭', title: documentPager&&documentPager.hasMore()?'ยังไม่พบในหน้าที่โหลด (ยังมีหน้าถัดไป)':listStatusFilter||columnFiltered||documentPager&&documentPager.filtered()?'ไม่พบใบเสนอราคาตามตัวกรอง':'ยังไม่มีใบเสนอราคาในช่วงที่เลือก', sub: 'ปรับตัวกรองหรือค้นหาเลขเอกสาร/วันที่จากเซิร์ฟเวอร์' });
     return;
   }
-  rows=documentPager?documentPager.window(rows,JSON.stringify([listStatusFilter,XLF.snapshot('quote')])):rows;
   var offset=documentPager?documentPager.offset():0;
   syyPatchRows(body,rows.map(function (q,i) {
     var cls = STATUS_CLASS[q.status] || 'status-draft';
@@ -1155,7 +1162,7 @@ function renderList() {
     }).join('');
     return '<tr data-row-key="'+esc(q.id)+'">' +
       '<td class="rownum text-center">'+(offset+i+1)+'</td>' +
-      '<td><span class="chip-code">' + esc(q.quoteNo) + '</span></td>' +
+      '<td><button class="chip-code" type="button" title="ดูรายละเอียด" data-grid-view>' + esc(q.quoteNo) + '</button></td>' +
       '<td>' + esc(q.customerName) + (q.customerType ? '<div style="font-size:11px;color:var(--faint)">' + esc(q.customerType) + '</div>' : '') + '</td>' +
       '<td>' + esc(thDate(q.quoteDate)) + '</td>' +
       '<td class="text-right mono">' + money(q.grandTotal) + '</td>' +

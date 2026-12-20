@@ -94,6 +94,11 @@
   .img-upload-progress-status{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;color:var(--faint);margin-top:4px}
   .img-upload-progress-status strong{color:var(--primary);font-variant-numeric:tabular-nums;min-width:38px;text-align:right}
   @keyframes imgUploadSlide{0%{margin-left:-35%}50%{margin-left:65%}100%{margin-left:100%}}
+  .product-location,.product-fitment{padding:12px 14px;margin-bottom:10px;border-radius:10px;background:#eff6ff;color:#163d65;overflow-wrap:anywhere}
+  .product-location strong,.product-fitment strong{display:block;font-size:13px;color:#486381;margin-bottom:5px}
+  .product-location{font-size:16px;font-weight:600;border-left:4px solid #296aa8}
+  .product-fitment{background:#f5f8fb}.product-fitment div+div{border-top:1px solid #dce6f0;margin-top:6px;padding-top:6px}
+  .product-copy{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}.product-copy button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
   .view-field-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:16px}
   .view-field-tile{border:1px solid var(--line);border-radius:9px;padding:9px 11px;background:#fff}
   .view-field-tile .vft-label{font-size:10.5px;color:var(--faint)}
@@ -163,7 +168,7 @@
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
     <button class="btn btn-ghost btn-icon" title="สลับความหนาแน่นแถว" onclick="toggleDensity()">≡</button>
     <button class="btn btn-ghost" onclick="loadTable()">🔄 รีเฟรช</button>
-    <button id="btnProductExport" class="btn btn-ghost" onclick="exportAllProductFields()">📥 Export CSV ตามตัวกรอง</button>
+    <button id="btnProductExport" class="btn btn-ghost" disabled>Excel ▾</button>
     <button id="btnAddProduct" class="btn btn-primary" onclick="openAddModal()" <?= ['admin','staff'].indexOf(userRole)<0 ? 'hidden' : '' ?>>+ เพิ่มสินค้า</button>
   </div>
 </div>
@@ -318,6 +323,7 @@
 
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" onclick="closeProductModal()">ยกเลิก</button>
+          <div id="referenceStatus" role="status" hidden><span></span><button type="button" class="btn btn-ghost" onclick="prepareProductMasters()">ลองใหม่</button></div>
           <button type="submit" class="btn btn-primary" id="modalBtnSave">💾 บันทึก</button>
         </div>
       </form>
@@ -361,13 +367,17 @@
         </div>
 
         <div class="section-label">ข้อมูลสินค้า</div>
+        <div id="viewStorage" class="product-location"></div>
+        <div id="viewCars" class="product-fitment"></div>
+        <div id="viewCopy" class="product-copy"></div>
         <div id="viewFieldGrid" class="view-field-grid"></div>
 
         <div class="section-label">บาร์โค้ด</div>
         <div id="viewBarcodeSection"></div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-ghost" style="width:100%" onclick="closeModal('viewProductModal')">ปิด</button>
+        <button type="button" class="btn btn-ghost" onclick="closeModal('viewProductModal')">ปิด</button>
+        <button id="viewEdit" class="btn btn-primary" hidden type="button" onclick="editViewedProduct()">แก้ไขสินค้า</button>
       </div>
     </div>
   </div>
@@ -421,7 +431,7 @@
           <option value="barcode">บาร์โค้ดตรงตัว</option>
         </select>
         <input type="text" id="tableSearchInput" class="table-search-input"
-               placeholder="🔍 ค้นหาสินค้า (ชื่อ, รหัส, แบรนด์, หมวดหมู่)..."
+               placeholder="🔍 ค้นหาสินค้า (ชื่อ รหัส รุ่นรถ โซนจัดเก็บ)..."
                oninput="onSearchInput()">
       </div>
       <div class="toolbar-right">
@@ -436,6 +446,7 @@
             <div class="column-picker-head"><b style="font-size:13.5px;color:var(--ink)">คอลัมน์ที่แสดง</b><div class="field-hint">บันทึกในอุปกรณ์นี้ แยกตามบัญชีผู้ใช้</div></div>
             <div class="column-presets" id="columnPresets"></div>
             <div class="column-options" id="columnOptions"></div>
+            <button type="button" class="btn btn-ghost" id="productArrange">จัดลำดับ · ตรึง · ปรับขนาด</button>
             <div class="column-picker-foot"><button type="button" class="btn btn-ghost" onclick="resetProductColumns()">คืนค่าเริ่มต้น</button><button type="button" class="btn btn-primary" onclick="saveProductColumnPreference()">บันทึกมุมมอง</button></div>
           </div>
         </div>
@@ -493,18 +504,20 @@
     {id:'brandName',label:'แบรนด์',width:120,defaultVisible:true,sort:true},
     {id:'categoryName',label:'หมวดหมู่',width:120,defaultVisible:true,sort:true},
     {id:'vendorName',label:'ผู้จำหน่าย',width:140,defaultVisible:false,sort:true},
-    {id:'zoneName',label:'โซน',width:100,defaultVisible:false,sort:true},
+    {id:'barcode',label:'บาร์โค้ด',width:140,defaultVisible:false},
+    {id:'zoneName',label:'โซน',width:170,defaultVisible:true,sort:true},
     {id:'carModel',label:'รุ่นรถ (Model)',width:220,defaultVisible:false},
     {id:'costPrice',label:'ทุน (฿)',width:105,defaultVisible:false,sort:true,align:'right'},
     {id:'sellingPrice',label:'ขาย (฿)',width:110,defaultVisible:true,sort:true,align:'right'},
     {id:'currentStock',label:'จำนวน',width:80,defaultVisible:true,sort:true,align:'center'},
+    {id:'minStock',label:'ขั้นต่ำ',width:92,defaultVisible:false,align:'center'},
     {id:'status',label:'สถานะ',width:95,defaultVisible:false,sort:true,align:'center'},
     {id:'actions',label:'จัดการ',width:120,defaultVisible:true,required:true,align:'center'}
   ];
   var PRODUCT_COLUMN_PRESETS = {
-    sales:{label:'งานขาย',columns:['productCode','productName','brandName','categoryName','sellingPrice','currentStock','actions']},
+    sales:{label:'งานขาย',columns:['productCode','productName','partNumber','carModel','zoneName','sellingPrice','currentStock','actions']},
     purchasing:{label:'งานจัดซื้อ',columns:['productCode','productName','partNumber','vendorName','costPrice','currentStock','actions']},
-    warehouse:{label:'งานคลัง',columns:['productCode','productName','categoryName','zoneName','carModel','currentStock','actions']},
+    warehouse:{label:'งานคลัง',columns:['productCode','productName','categoryName','zoneName','barcode','carModel','currentStock','minStock','actions']},
     all:{label:'ข้อมูลครบ',columns:PRODUCT_COLUMNS.map(function(c){return c.id;})}
   };
   var PRODUCT_PREF_VERSION=1;
@@ -578,7 +591,7 @@
   function applyProductColumnPreset(id){pendingProductColumns=normalizeProductColumns(PRODUCT_COLUMN_PRESETS[id].columns);renderProductColumnPicker();}
   function resetProductColumns(){pendingProductColumns=normalizeProductColumns(defaultProductColumns());renderProductColumnPicker();}
   function saveProductColumnPreference(){
-    visibleProductColumns=normalizeProductColumns(pendingProductColumns); currentPage=1; persistProductColumnPreference(); closeColumnPicker(); filterAndRenderTable();
+    visibleProductColumns=normalizeProductColumns(pendingProductColumns); persistProductColumnPreference(); closeColumnPicker(); filterAndRenderTable();
   }
   function updateProductPresetState(){
     document.querySelectorAll('.column-preset').forEach(function(btn){
@@ -594,13 +607,14 @@
     if(col.id==='costPrice')cls.push('price-cell','product-cost-cell');
     if(col.id==='sellingPrice')cls.push('price-cell','product-selling-cell');
     var content='—';
-    if(col.id==='select')content='<label class="syy-check-hit"><input type="checkbox" data-product-select="'+esc(ctx.codeKey)+'" aria-label="เลือกสินค้า '+esc(item.productCode||item.id)+'" '+(productSelection.has(ctx.codeKey)?'checked':'')+'></label>';
+    if(col.id==='select')content='<label class="syy-check-hit"><input type="checkbox" '+(productPreview?'disabled ':'')+'data-product-select="'+esc(ctx.codeKey)+'" aria-label="เลือกสินค้า '+esc(item.productCode||item.id)+'" '+(productSelection.has(ctx.codeKey)?'checked':'')+'></label>';
     else if(col.id==='rownum')content=ctx.rowNum;
     else if(col.id==='image')content=ctx.imgCell;
     else if(col.id==='productCode')content='<span class="product-code-badges"><span class="chip-code">'+esc(item.productCode||item.id)+'</span>'+ctx.barcodeBadge+ctx.imageBadge+'</span>';
     else if(col.id==='productName')content='<span class="product-name">'+esc(item.productName)+'</span>';
     else if(col.id==='partType')content=ctx.partTypeTxt;
     else if(col.id==='partNumber')content=item.partNumber?'<span class="chip-code" style="background:#f1f5f9;color:#475569">'+esc(item.partNumber)+'</span>':'<span class="cell-empty">—</span>';
+    else if(col.id==='barcode')content=esc(item.barcode||'—');
     else if(col.id==='brandName')content=esc(item.brandName||'—');
     else if(col.id==='categoryName')content=esc(item.categoryName||'—');
     else if(col.id==='vendorName')content=esc(item.vendorName||'—');
@@ -608,16 +622,34 @@
     else if(col.id==='carModel')content=ctx.modelTxt;
     else if(col.id==='costPrice')content='<span class="product-price-secondary">฿'+Number(item.costPrice||0).toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2})+'</span>';
     else if(col.id==='sellingPrice')content='<span class="product-price">฿'+Number(item.sellingPrice||0).toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2})+'</span>';
+    else if(col.id==='minStock')content=Number(item.minStock||0).toLocaleString('th-TH');
     else if(col.id==='currentStock')content=Number(item.currentStock||0).toLocaleString('th-TH');
     else if(col.id==='status')content='<span class="badge '+(item.status==='Active'?'badge-ok':'badge-danger')+'">'+esc(item.status||'Active')+'</span>';
     else if(col.id==='actions')content='<div class="row-actions"><button type="button" class="btn btn-icon view" data-syy-action="view" data-syy-id="'+esc(ctx.codeKey)+'" title="ดูรายละเอียด">👁️</button>'+
-      (PRODUCT_CAN_EDIT?'<button type="button" class="btn btn-icon edit" data-syy-action="edit" data-syy-id="'+esc(ctx.codeKey)+'" title="แก้ไข">✏️</button>':'')+
-      (PRODUCT_CAN_DELETE?'<button type="button" class="btn btn-icon del" data-syy-action="remove" data-syy-id="'+esc(ctx.codeKey)+'" title="ลบ">🗑️</button>':'')+'</div>';
+      (PRODUCT_CAN_EDIT&&!productPreview?'<button type="button" class="btn btn-icon edit" data-syy-action="edit" data-syy-id="'+esc(ctx.codeKey)+'" title="แก้ไข">✏️</button>':'')+
+      (PRODUCT_CAN_DELETE&&!productPreview?'<button type="button" class="btn btn-icon del" data-syy-action="remove" data-syy-id="'+esc(ctx.codeKey)+'" title="ลบ">🗑️</button>':'')+'</div>';
     return '<td class="'+cls.join(' ')+'" style="text-align:'+align+'">'+content+'</td>';
   }
 
   // State variables
   var productsCache     = [];
+  var productPreview=false,productScrollRestore=null;
+  var productIndex={rows:null,byCode:new Map(),barcodes:new Map()};
+  function indexProducts(){
+    const byCode=new Map(),barcodes=new Map();
+    for(const p of productsCache){
+      byCode.set(p.productCode||p.id,p);
+      if(p.barcode){
+        if(!barcodes.has(p.barcode))barcodes.set(p.barcode,[]);
+        barcodes.get(p.barcode).push(p);
+      }
+    }
+    productIndex={rows:productsCache,byCode,barcodes};
+  }
+  function productByCode(code){
+    if(productIndex.rows!==productsCache||productIndex.byCode.size!==productsCache.length)indexProducts();
+    return productIndex.byCode.get(code)||productsCache.find(p=>p.id===code||p.productCode===code);
+  }
   var productCatalogLoaded=false,productLoadSequence=0,productSearchTimer=null,productExportBusy=false;
   var productLoading=false,productInitialized=false,productMastersReady=false,productMastersLoading=false,productMasterResume=null;
   var productDraftRestore=null;
@@ -648,6 +680,14 @@
     syyViewStart();productInitialized=true;
     // The list never waits for edit-only dropdowns or external image loading.
     loadTable(true);
+    // Prefetch once on edit intent, not for every staff search or idle tab.
+    if(PRODUCT_CAN_EDIT){
+      function warmForm(event){
+        if(!productPreview&&event.target.closest('#productBody .edit,#viewEdit,#btnAddProduct'))prepareProductMasters();
+      }
+      document.addEventListener('pointerover',warmForm);
+      document.addEventListener('focusin',warmForm);
+    }
     document.addEventListener('click',function(e){if(!e.target.closest('.column-picker'))closeColumnPicker();});
     document.addEventListener('keydown',function(e){if(e.key==='Escape')closeColumnPicker();});
   });
@@ -665,18 +705,27 @@
     if(kind==='brands')return item.Brand_Name||item.Name||item.id||'';
     if(kind==='categories')return item.Category_Name||item.Name||item.id||'';
     if(kind==='vendors'){var vn=item.Vendor_name||item.Name||item.id||'';return item.Phone?vn+' ('+item.Phone+')':vn;}
-    if(kind==='zones'){var z=item.Area||item.Name||item.id||'';if(item.Build||item.Floor)z+=' — '+[item.Build,item.Floor].filter(Boolean).join(' ');if(item.Rack_no)z+=' (Rack '+item.Rack_no+(item.Rack_Level?' · ระดับ '+item.Rack_Level:'')+')';return z;}
-    if(kind==='cars'){var c=[item.Brand,item.Model].filter(Boolean).join(' ');if(item.Year)c+=' ('+item.Year+')';if(item.Type_Car)c+=' — '+item.Type_Car;return c||item.Name||item.id||'';}
+    if(kind==='zones'){var z=item.Area||item.Name||item.id||'';if(item.Build||item.Floor)z+=' — '+[item.Build,item.Floor].filter(Boolean).join(' ');if(item.Rack_no)z+=' (Rack '+item.Rack_no+(item.Rack_Level?' · ระดับ '+item.Rack_Level:'')+')';else if(item.Rack_Level)z+=' · ระดับ '+item.Rack_Level;return z;}
+    if(kind==='cars'){var c=[item.Brand,item.Model].filter(Boolean).join(' ');if(item.Year)c+=' ('+item.Year+')';if(item.Type_Car)c+=' — '+item.Type_Car;if(item.Model_Code)c+=' ['+item.Model_Code+']';return c||item.Name||item.id||'';}
     return item.Name||item.id||'';
   }
   function applyMasterDeltaToProduct(d){
     var kind=d.kind,item=d.item||{},list=masterData[kind]||[],id=item.id;if(!id)return;
     var pos=list.findIndex(function(x){return x.id===id;});
-    if(d.deleted){if(pos>-1)list.splice(pos,1);}else{var label=masterDeltaLabel(kind,item),entry={id:id,Name:label,name:String(label).toLowerCase()};if(pos>-1)list[pos]=entry;else list.push(entry);}
+    const label=d.deleted?id:masterDeltaLabel(kind,item);
+    if(d.deleted){if(pos>-1)list.splice(pos,1);}else{var entry={id:id,Name:label,name:String(label).toLowerCase()};if(pos>-1)list[pos]=entry;else list.push(entry);}
     masterData[kind]=list;
-    if(kind==='zones'){
-      productsCache.forEach(function(p){if(p.zoneId===id)p.zoneName=d.deleted?id:masterDeltaLabel(kind,item);});
-      filterAndRenderTable();
+    const ref={zones:'zone',brands:'brand',categories:'category',vendors:'vendor'}[kind];
+    productsCache.forEach(function(p){
+      if(ref&&p[ref+'Id']===id)p[ref+'Name']=label;
+      if(kind==='cars'&&Array.isArray(p.carIds)&&p.carIds.includes(id)){
+        const names=String(p.carModel||'').split(', ');
+        p.carModel=p.carIds.map((code,i)=>code===id?label:names[i]||code).join(', ');
+      }
+    });
+    if(productCatalogLoaded)filterAndRenderTable();
+    if(viewingDocId&&document.getElementById('viewProductModal').classList.contains('active')){
+      const current=productByCode(viewingDocId);if(current)renderProductSummary(current);
     }
     if(kind==='brands')fillDropdown('inp_brandId',list,'-- เลือกแบรนด์ --');
     else if(kind==='categories')fillDropdown('inp_categoryId',list,'-- เลือกหมวดหมู่ --');
@@ -689,7 +738,7 @@
     clearProductSelection();
     if(!item)return;item.id=item.id||item.productCode;item.productCode=item.productCode||item.id;
     var key=item.id||item.productCode,pos=productsCache.findIndex(function(p){return (p.id||p.productCode)===key;});
-    if(pos>-1)productsCache[pos]=item;else productsCache.push(item);filterAndRenderTable();
+    if(pos>-1)productsCache[pos]=item;else productsCache.push(item);indexProducts();filterAndRenderTable();
   }
   function removeProductLocal(id){clearProductSelection();productsCache=productsCache.filter(function(p){return (p.id||p.productCode)!==id;});filterAndRenderTable();}
   function applyStockDeltaToProductPage(productStocks){
@@ -697,7 +746,7 @@
     (Array.isArray(productStocks)?productStocks:[]).forEach(function(s){
       var code=String((s&&s.productCode)||'');if(!code)return;
       var stock=(s.currentStock!==undefined&&s.currentStock!==null)?num(s.currentStock):num(s.after);
-      var p=productsCache.find(function(x){return (x.id||x.productCode)===code;});
+      var p=productByCode(code);
       if(p&&num(p.currentStock)!==stock){p.currentStock=stock;changed=true;}
       if(editingDocId===code){
         var input=document.getElementById('inp_currentStock');
@@ -707,7 +756,12 @@
         }
       }
     });
-    if(changed)filterAndRenderTable();if(!wasDirty)syyDraftClean('product');
+    if(changed){
+      filterAndRenderTable();
+      const current=viewingDocId&&productByCode(viewingDocId);
+      if(current&&document.getElementById('viewProductModal').classList.contains('active'))renderProductSummary(current);
+    }
+    if(!wasDirty)syyDraftClean('product');
   }
 
   window.addEventListener('message', function(e) {
@@ -723,14 +777,31 @@
     if(productMastersReady)return true;
     productMasterResume=resume;
     var preparation=document.getElementById('productPrepareModal');if(!preparation){preparation=document.createElement('div');preparation.id='productPrepareModal';preparation.className='modal-overlay';preparation.innerHTML='<div class="modal-box"><div class="modal-header"><b>กำลังเตรียมแบบฟอร์มสินค้า</b><button type="button" class="modal-close" onclick="cancelProductPreparation()" aria-label="ปิดการเตรียมแบบฟอร์ม">×</button></div><div class="modal-body">'+skeletonBlock('detail',4)+'</div></div>';document.body.appendChild(preparation);}openModal('productPrepareModal');
-    if(productMastersLoading)return false;
-    productMastersLoading=true;toast('กำลังเตรียมข้อมูลแบบฟอร์ม...');
+    prepareProductMasters();return false;
+  }
+  const productReferenceInputs=[['brandId','brandName'],['categoryId','categoryName'],['zoneId','zoneName'],['vendorId','vendorName']];
+  function setReferenceBusy(busy,error){
+    productReferenceInputs.forEach(([key])=>document.getElementById('inp_'+key).disabled=busy);
+    document.getElementById('carPickerToggle').disabled=busy;
+    document.getElementById('modalBtnSave').setAttribute('aria-disabled',String(busy));
+    const box=document.getElementById('referenceStatus');box.hidden=!busy;
+    box.firstElementChild.textContent=error?'โหลดข้อมูลประกอบไม่สำเร็จ ยังบันทึกไม่ได้':'กำลังเตรียมตัวเลือกสินค้า…';
+    box.lastElementChild.hidden=!error;
+    if(window.SYYSelect)SYYSelect.refresh(document.getElementById('productModal'));
+  }
+  function prepareProductMasters(){
+    if(productMastersReady||productMastersLoading||!PRODUCT_CAN_EDIT)return;
+    productMastersLoading=true;
+    if(editingDocId)setReferenceBusy(true);
     loadDropdowns(function(error){
       productMastersLoading=false;
-      var next=preparation.classList.contains('active')&&productMasterResume;productMasterResume=null;closeModal('productPrepareModal');
-      if(error){toast('เตรียมแบบฟอร์มไม่สำเร็จ: '+syyErrorMessage(error)+' · กรุณาเปิดแบบฟอร์มอีกครั้ง','err');return;}
+      const preparation=document.getElementById('productPrepareModal');
+      const next=preparation?.classList.contains('active')&&productMasterResume;
+      productMasterResume=null;if(next)closeModal('productPrepareModal');
+      if(editingDocId)setReferenceBusy(!!error,error);
+      if(error){if(next)toast('เตรียมแบบฟอร์มไม่สำเร็จ: '+syyErrorMessage(error),'err');return;}
       productMastersReady=true;if(next)next();
-    });return false;
+    });
   }
   function cancelProductPreparation(){productMasterResume=null;productModalIntent++;closeModal('productPrepareModal');}
   function loadDropdowns(onDone) {
@@ -771,6 +842,7 @@
 
     if (!items || items.length === 0) {
       sel.innerHTML += '<option value="" disabled>— ยังไม่มีข้อมูล —</option>';
+      if(currentVal)sel.add(new Option(currentVal+' · ไม่พบในข้อมูลหลัก',currentVal,false,true));
       return;
     }
     items.forEach(function(item) {
@@ -780,14 +852,17 @@
       opt.text  = label;
       sel.appendChild(opt);
     });
-    if (currentVal) { sel.value = currentVal; }
+    if(currentVal){
+      if(!Array.from(sel.options).some(opt=>opt.value===currentVal))sel.add(new Option(currentVal+' · ไม่พบในข้อมูลหลัก',currentVal));
+      sel.value=currentVal;
+    }
   }
 
   function productPreferredPageSize(){var value=Number(syyViewPreference('products:size'));return [25,50,100].indexOf(value)>=0?value:50;}
   function changeProductPageSize(value){value=Number(value);if([25,50,100].indexOf(value)<0||productExportBusy)return;pageSize=value;syyViewPreference('products:size',value);currentPage=1;clearProductSelection();filterAndRenderTable();}
   function changeProductSearchMode(){
     var mode=document.getElementById('productSearchMode').value, input=document.getElementById('tableSearchInput');
-    input.placeholder=mode==='sku'?'กรอกรหัสสินค้าเต็ม':mode==='barcode'?'กรอกหรือสแกนบาร์โค้ดเต็ม':'🔍 ค้นหาสินค้า (ชื่อ, รหัส, แบรนด์, หมวดหมู่)...';
+    input.placeholder=mode==='sku'?'กรอกรหัสสินค้าเต็ม':mode==='barcode'?'กรอกหรือสแกนบาร์โค้ดเต็ม':'🔍 ค้นหาสินค้า (ชื่อ รหัส รุ่นรถ โซนจัดเก็บ)...';
     onSearchInput();
   }
   function loadTable(withMasters){
@@ -797,24 +872,55 @@
     if(withMasters&&!document.getElementById('productModal').classList.contains('active'))productMastersReady=false;
     var revision=syyDataStarted(),sequence=++productLoadSequence,tbody=document.getElementById('productBody');
     var started=performance.now();
+    const finishLoading=syyReadLoading('getAllProducts',[]);
+    // Race only slow, cold loads with one bounded query. A late preview may
+    // never overwrite a complete catalog, a changed session or a local edit.
+    function pending(){return sequence===productLoadSequence&&productLoading&&!productCatalogLoaded&&revision===syyDataRevision();}
+    const previewTimer=setTimeout(function(){
+      if(!pending()||currentPage>1||syyCacheRecord('getAllProducts[{"compact":true,"includeImageStatus":true}]',
+        syyReadPolicy('getAllProducts',[{compact:true,includeImageStatus:true}])))return;
+      callApi('getProductCatalogPage',[{cursorMode:true,pageSize:100,includeImages:false,previewOnly:true}],function(page){
+        if(!pending()||!page?.cursorMode||!Array.isArray(page.products)||!page.products.length||
+          page.products.length>100||!page.products.every(p=>p&&typeof p.productCode==='string'&&p.productCode))return;
+        finishLoading();
+        productsCache=page.products;indexProducts();productPreview=true;filterAndRenderTable();
+        syyRecordViewTiming('productPreview',started,performance.now(),productsCache.length);
+      },function(){},{loadingManaged:true,background:true,mayRun:pending});
+    },450);
     tbody.setAttribute('aria-busy','true');document.getElementById('btnPrevPage').disabled=true;document.getElementById('btnNextPage').disabled=true;updateProductRecordCounts('กำลังโหลด');
     callApi('getAllProducts',[{compact:true,includeImageStatus:true}],function(rows){
+      finishLoading();
       if(sequence!==productLoadSequence)return;
-    if(revision!==syyDataRevision()){failed({message:'ข้อมูลเปลี่ยนระหว่างโหลด กรุณากดรีเฟรช'});return;}
+      if(revision!==syyDataRevision()){failed({message:'ข้อมูลเปลี่ยนระหว่างโหลด กรุณากดรีเฟรช'});return;}
       try{
         if(!Array.isArray(rows)||!rows.every(function(row){return row&&typeof row==='object'&&!Array.isArray(row)&&typeof (row.productCode||row.id)==='string'&&['productName','partNumber','barcode','brandName','categoryName','carModel'].every(function(k){return row[k]==null||typeof row[k]==='string';});})){
           syyInvalidateReadScopes(['Master_Products'],false);throw Error('รูปแบบข้อมูลสินค้าไม่ถูกต้อง กรุณาลองอีกครั้ง');
         }
         // Render the compact catalog first, then load the photo index independently.
         rows.forEach(function(row){if(row.imageDataLoaded===undefined)row.imageDataLoaded=false;});
-        productsCache=rows;productCatalogLoaded=true;
+        clearTimeout(previewTimer);
+        const wasPreview=productPreview;
+        productsCache=rows;indexProducts();productPreview=false;productCatalogLoaded=true;
+        if(wasPreview&&document.getElementById('viewProductModal').classList.contains('active')){
+          const selected=productByCode(viewingDocId);
+          if(selected)renderProductSummary(selected);
+          else{closeModal('viewProductModal');toast('สินค้าไม่อยู่ในรายการล่าสุด','warn');}
+        }
         productLoading=false;tbody.setAttribute('aria-busy','false');syyDataLoaded();
         var renderStarted=performance.now();filterAndRenderTable();syyRecordViewTiming('products',started,renderStarted,productsCache.length);
         syyPostParent({action:'PRODUCTS_READY'});
         prefetchProductImages(rows);
+        if(productScrollRestore!==null){
+          document.querySelector('.table-wrap').scrollTop=productScrollRestore;productScrollRestore=null;
+        }
+
       }catch(e){failed(e);}
-    },failed,{fresh:productCatalogLoaded,mayRun:function(){return sequence===productLoadSequence&&revision===syyDataRevision();}});
-    function failed(err){if(sequence!==productLoadSequence)return;productLoading=false;tbody.setAttribute('aria-busy','false');syyDataFailed();if(productCatalogLoaded){filterAndRenderTable();updateProductRecordCounts('โหลดไม่สำเร็จ · แสดงข้อมูลเดิม');toast('โหลดไม่สำเร็จ กำลังแสดงข้อมูลเดิม: '+syyErrorMessage(err),'err');return;}updateProductRecordCounts('โหลดไม่สำเร็จ');tbody.innerHTML=emptyStateHtml(visibleProductColumns.length,{icon:'⚠️',title:'โหลดไม่สำเร็จ',sub:syyErrorMessage(err),actions:[{label:'ลองอีกครั้ง',primary:true,onclick:'loadTable(true)'}]});}
+    },failed,{loadingManaged:true,fresh:productCatalogLoaded,mayRun:function(){return sequence===productLoadSequence&&revision===syyDataRevision();}});
+    function failed(err){finishLoading();clearTimeout(previewTimer);if(sequence!==productLoadSequence)return;productLoading=false;
+      if(productPreview){
+        productPreview=false;productsCache=[];filteredProducts=[];clearProductSelection();
+        if(document.getElementById('viewProductModal').classList.contains('active'))closeModal('viewProductModal');
+      }tbody.setAttribute('aria-busy','false');syyDataFailed();if(productCatalogLoaded){filterAndRenderTable();updateProductRecordCounts('โหลดไม่สำเร็จ · แสดงข้อมูลเดิม');toast('โหลดไม่สำเร็จ กำลังแสดงข้อมูลเดิม: '+syyErrorMessage(err),'err');return;}updateProductRecordCounts('โหลดไม่สำเร็จ');tbody.innerHTML=emptyStateHtml(visibleProductColumns.length,{icon:'⚠️',title:'โหลดไม่สำเร็จ',sub:syyErrorMessage(err),actions:[{label:'ลองอีกครั้ง',primary:true,onclick:'loadTable(true)'}]});}
   }
 
   // ==========================================
@@ -841,23 +947,26 @@
     return entry&&entry.stamp===stamp&&now-entry.at<120000?entry.hasImage:item.hasImage;
   }
   function filterAndRenderTable() {
-    if(productLoading&&!productCatalogLoaded)return;
+    if(productLoading&&!productCatalogLoaded&&!productPreview)return;
     var search = (document.getElementById('tableSearchInput').value || '').trim();
     var mode = document.getElementById('productSearchMode').value, query = search.toLowerCase();
 
     var searched;
     if (!query) {
       searched = productsCache.slice();
+    } else if(mode){
+      if(productIndex.rows!==productsCache)indexProducts();
+      searched=mode==='sku'?[productIndex.byCode.get(search)].filter(Boolean):(productIndex.barcodes.get(search)||[]).slice();
     } else {
       searched = productsCache.filter(function(item) {
-        if(mode) return (mode==='sku'?(item.productCode||item.id):item.barcode)===search;
         return (item.productName || '').toLowerCase().indexOf(query) > -1 ||
                (item.productCode || item.id || '').toLowerCase().indexOf(query) > -1 ||
                (item.partNumber || '').toLowerCase().indexOf(query) > -1 ||
                (item.barcode || '').toLowerCase().indexOf(query) > -1 ||
                (item.brandName || '').toLowerCase().indexOf(query) > -1 ||
                (item.categoryName || '').toLowerCase().indexOf(query) > -1 ||
-               (item.carModel || '').toLowerCase().indexOf(query) > -1;
+               (item.carModel || '').toLowerCase().indexOf(query) > -1 ||
+               String(item.zoneName||'').toLowerCase().includes(query) || String(item.zoneId||'').toLowerCase().includes(query);
       });
     }
 
@@ -898,11 +1007,13 @@
     }
 
     var total = filteredProducts.length;
-    updateProductRecordCounts('📋 ทั้งหมด '+total+' รายการ');
+    updateProductRecordCounts(productPreview?'กำลังโหลดทั้งหมด · พบแล้ว '+total+' รายการ':'📋 ทั้งหมด '+total+' รายการ');
 
     var tbody = document.getElementById('productBody');
 
     if (total === 0) {
+      registerProductGrid(tbody,[]);
+      if(productPreview){tbody.innerHTML=emptyStateHtml(visibleProductColumns.length,{title:'กำลังค้นหาในสินค้าที่เหลือ…'});updatePaginationControls(0,0,0);return;}
       if(galleryLoading||galleryFailed){
         tbody.innerHTML=emptyStateHtml(visibleProductColumns.length,{
           title:galleryLoading?'กำลังตรวจสอบรูปสินค้า':'ตรวจสอบรูปสินค้าไม่สำเร็จ',
@@ -964,7 +1075,8 @@
       return '<tr data-row-key="'+esc(codeKey)+'">'+getVisibleProductColumnDefs().map(function(col){return renderProductCell(col,ctx);}).join('')+'</tr>';
     }).join('');
 
-    syyPatchRows(tbody,rowsHtml);updateProductSelection();
+    syyPatchRows(tbody,rowsHtml);updateProductSelection();registerProductGrid(tbody,pageItems);
+    if(productImageQueue.length||pageItems.some(r=>r.imageDataLoaded&&(r.imageUrl||r.imageUrls?.length)))warmProductImages(pageItems,productImageStamp());
     // Paging and filtering use the already loaded catalog and photo metadata.
     updatePaginationControls(startIdx + 1, endIdx, total);
   }
@@ -980,16 +1092,33 @@
     var visible=visibleProductRows(),count=visible.filter(function(p){return productSelection.has(p.productCode||p.id);}).length,head=document.getElementById('productSelectPage');if(head){head.checked=visible.length>0&&count===visible.length;head.indeterminate=count>0&&count<visible.length;head.disabled=!visible.length||productLoading;}
     document.querySelectorAll('[data-product-select]').forEach(function(box){box.checked=productSelection.has(box.dataset.productSelect);});
   }
-  function selectedProductSnapshot(){if(productSelectionStale()){clearProductSelection();toast('ข้อมูลเปลี่ยนแปลง กรุณาเลือกสินค้าใหม่','warn');return [];}return Array.from(productSelection.values()).map(function(row){return Object.assign({},row);});}
-  function exportSelectedProducts(){
-    var rows=selectedProductSnapshot();if(rows.length)hydrateProductExportImages(rows,rows);
+  function selectedProductSnapshot(){if(productSelectionStale()){clearProductSelection();toast('ข้อมูลเปลี่ยนแปลง กรุณาเลือกสินค้าใหม่','warn');return [];}return Array.from(productSelection,([code,row])=>Object.assign({},productByCode(code)||row));}
+  function productSheetFields(){
+    return [
+      ['productCode','รหัสสินค้า'],['productName','ชื่อสินค้า'],['partType','แท้ / เทียบ'],['partNumber','รหัสผู้ผลิต (P/N)'],
+      ['barcode','บาร์โค้ด'],['brandName','แบรนด์'],['categoryName','หมวดหมู่'],['vendorName','ผู้จำหน่าย'],
+      ['zoneId','รหัสโซน'],['zoneName','โซนจัดเก็บ'],['carModel','รุ่นรถ'],['costPrice','ราคาทุน'],['sellingPrice','ราคาขาย'],
+      ['currentStock','คงเหลือ'],['minStock','ขั้นต่ำ'],['status','สถานะ'],['imageUrl','URL รูปสินค้า']
+    ].map(([col,label])=>({col,label,
+      value:col==='imageUrl'?r=>r.imageUrl||(r.imageDataLoaded===false&&r.hasImage!==false?'ยังไม่ได้ข้อมูลรูป':''):undefined,
+      type:['costPrice','sellingPrice','currentStock','minStock'].includes(col)?'number':'text'}));
   }
-  function hydrateProductExportImages(rows,pending){
-    if(productExportBusy)return;var index=0,revision=syyDataRevision(),button=document.getElementById('btnProductExport');productExportBusy=true;btnBusy(button,'กำลังเตรียม Export…');
-    function finish(){productExportBusy=false;btnDone(button);}
-    function fail(error){finish();swyError('Export ไม่สำเร็จ',esc(syyErrorMessage(error)));}
-    function next(){if(revision!==syyDataRevision()){fail({message:'ข้อมูลเปลี่ยนแปลง กรุณาเลือกใหม่'});return;}if(index>=pending.length){finish();exportAllProductFields(rows);return;}var batch=pending.slice(index,index+200);callApi('getProductImageBatch',[batch.map(function(p){return p.productCode||p.id;})],function(images){if(revision!==syyDataRevision()){fail({message:'ข้อมูลเปลี่ยนแปลง กรุณาเลือกใหม่'});return;}if(!images||batch.some(function(p){var image=images[p.productCode||p.id];return !image||typeof image.imageUrl!=='string';})){fail({message:'ข้อมูลรูปไม่ครบ กรุณาลอง Export ใหม่'});return;}batch.forEach(function(p){p.imageUrl=images[p.productCode||p.id].imageUrl;});index+=batch.length;next();},fail);}
-    next();
+  function exportSelectedProducts(){const rows=selectedProductSnapshot();if(rows.length)exportAllProductFields(rows);}
+  function exportAllProductFields(rows){
+    if(!productCatalogLoaded||productPreview)return;
+    rows=rows||filteredProducts;
+    if(!rows.length){swyWarning('ไม่มีข้อมูลสำหรับ Export');return;}
+    syySaveWorkbook('products',productSheetFields(),rows);
+    toast('Export '+rows.length+' รายการตามตัวกรองหรือที่เลือก');
+  }
+  function registerProductGrid(body,rows){
+    const defs=getVisibleProductColumnDefs().filter(c=>!['select','actions','rownum'].includes(c.id));
+    const allFields=productSheetFields();
+    syyListGrid(body,{key:'products',start:getVisibleProductColumnDefs().findIndex(c=>c.id==='productCode'),
+      columns:defs.map(c=>({...c,...allFields.find(f=>f.col===c.id)})),allFields,
+      page:rows,filtered:filteredProducts,all:productsCache,selected:selectedProductSnapshot,
+      blocked:productPreview||!productCatalogLoaded,open:r=>openViewModal(r.id||r.productCode),
+      exportButton:document.getElementById('btnProductExport'),picker:document.getElementById('productArrange')});
   }
   var productBatchPrintBusy=false;
   function printSelectedProductBarcodes(){
@@ -1022,32 +1151,6 @@
       currentPage++;
       renderCurrentProductPage();
     }
-  }
-
-  // Export retains every filtered row/field. Server pages hydrate images on demand.
-  function exportAllProductFields(exportRows){
-    if(!Array.isArray(exportRows)&&productCatalogLoaded){
-      var snapshot=filteredProducts.map(function(row){return Object.assign({},row);});
-      var pending=snapshot.filter(function(row){return (row.hasImage===true||row.hasImage===null)&&!row.imageUrl;});
-      if(pending.length){hydrateProductExportImages(snapshot,pending);return;}
-    }
-    var rows=Array.isArray(exportRows)?exportRows:(filteredProducts||[]).slice();
-    if(!rows.length){swyWarning('ไม่มีข้อมูลสำหรับ Export');return;}
-    var fields=[
-      ['รหัสสินค้า','productCode'],['ชื่อสินค้า','productName'],['ประเภท','partType'],['รหัสผู้ผลิต (P/N)','partNumber'],
-      ['บาร์โค้ด','barcode'],['แบรนด์','brandName'],['หมวดหมู่','categoryName'],['ผู้จำหน่าย','vendorName'],
-      ['โซน','zoneName'],['รุ่นรถ','carModel'],['ราคาทุน','costPrice'],['ราคาขาย','sellingPrice'],
-      ['สต็อกปัจจุบัน','currentStock'],['สต็อกขั้นต่ำ','minStock'],['สถานะ','status'],['URL รูปสินค้า','imageUrl']
-    ];
-    function csvCell(v){
-      var text=String(v==null?'':v); if(/^[\s\u0000-\u001f]*[=+\-@]/.test(text))text="'"+text;
-      return '"'+text.replace(/"/g,'""')+'"';
-    }
-    var csv=[fields.map(function(f){return csvCell(f[0]);}).join(',')].concat(rows.map(function(row){
-      return fields.map(function(f){return csvCell(row[f[1]]);}).join(',');
-    })).join('\r\n');
-    var blob=new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');
-    a.href=url;a.download='SYY_Products_'+new Date().toISOString().slice(0,10)+'.csv';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);toast('Export '+rows.length+' รายการตามตัวกรองปัจจุบัน · ทุกคอลัมน์');
   }
 
   // ==========================================
@@ -1098,14 +1201,21 @@
     if(!PRODUCT_CAN_EDIT)return;
     intent=intent||++productModalIntent;if(intent!==productModalIntent)return;
     if(document.getElementById('modalBtnSave').disabled&&!syyUnknownWrites.saveProduct)return;
-    if(!requireProductMasters(function(){openEditModal(docId,discard,intent);}))return;
+    if(productPreview)return;
     if(!discard&&syyGuardDraft(function(){openEditModal(docId,true);},'product'))return;
     productDraftRestore=null;
-    var item = productsCache.find(function(c) { return (c.id === docId || c.productCode === docId); });
+    var item = productByCode(docId);
     if (!item) { toast('ไม่พบข้อมูลสินค้า','err'); return; }
     cachedProductImages(item);
 
     editingDocId = item.id || docId;
+    // Show the actual record immediately. Keep unresolved references selected
+    // and disable saving until the authoritative choices have arrived.
+    productReferenceInputs.forEach(([key,label])=>{
+      const select=document.getElementById('inp_'+key);
+      if(item[key]&&!Array.from(select.options).some(opt=>opt.value===item[key]))
+        select.add(new Option(item[label]||item[key],item[key]));
+    });
     document.getElementById('modalDocId').value       = editingDocId;
     document.getElementById('inp_productName').value   = item.productName   || '';
     document.getElementById('inp_partType').value      = (item.partType === 'PENDING' ? '' : item.partType) || '';
@@ -1122,7 +1232,7 @@
     document.getElementById('inp_minStock').value      = item.minStock      || 0;
     document.getElementById('inp_status').value        = item.status        || 'Active';
 
-    selectedCarIds = Array.isArray(item.carIds) ? item.carIds : (item.carIds ? String(item.carIds).split(',') : []);
+    selectedCarIds = Array.isArray(item.carIds) ? item.carIds.slice() : (item.carIds ? String(item.carIds).split(',') : []);
     renderCarChips();
     renderCarDropdownList('');
     updateImageSectionForEdit(editingDocId, item.imageUrl, item.imageUrls, item.primaryImageIndex,item.imageUpdateTime);
@@ -1132,6 +1242,7 @@
     document.getElementById('modalBtnSave').innerText = '💾 บันทึกการแก้ไข';
     document.getElementById('modalAlert').style.display = 'none';
     syncProductAdvanced();openModal('productModal');syyDraftClean('product');loadEditProductImages(docId,intent);
+    setReferenceBusy(!productMastersReady);if(!productMastersReady)prepareProductMasters();
   }
 
   function syncProductAdvanced(){document.getElementById('productAdvancedDetails').open=!!(document.getElementById('inp_partNumber').value||document.getElementById('inp_barcode').value);}
@@ -1139,7 +1250,7 @@
     if(document.getElementById('modalBtnSave').disabled&&!syyUnknownWrites.saveProduct)return;
     if(!discard&&syyGuardDraft(function(){closeProductModal(true);},'product'))return;
     if(document.getElementById('modalBtnSave').disabled) return;
-    closeModal('productModal');
+    closeModal('productModal');setReferenceBusy(false);
     document.getElementById('productForm').reset();
 
     // ★ FIX: เคลียร์ select ไดนามิกตรงๆ เหมือนกับ openAddModal() กันปัญหาเดียวกัน
@@ -1163,6 +1274,7 @@
   function handleSubmit(e) {
     e.preventDefault();
     if(!PRODUCT_CAN_EDIT)return;
+    if(!productMastersReady){toast('กรุณารอโหลดตัวเลือกสินค้าก่อนบันทึก','warn');return;}
     if(productImageDraftDirty&&!productImagesReady){toast('กรุณารอข้อมูลรูปก่อนบันทึกการเปลี่ยนรูป','warn');return;}
     var btn=document.getElementById('modalBtnSave'),alertEl=document.getElementById('modalAlert');
     if(btn.disabled||syyLockUnknownWrite('saveProduct')) return;
@@ -1530,21 +1642,24 @@
       });
       complete(true);
       refreshProductImageRows();
-      warmProductImages(visibleProductRows().concat(productsCache),stamp);
+      warmProductImages(visibleProductRows(),stamp);
     },function(){complete(false);},{background:true,loadingManaged:true});
   }
   function warmProductImages(rows,stamp){
     if(productImageWarmStamp!==stamp){
       productImageWarmStamp=stamp;productImageWarmUrls.clear();productImageQueue=[];
     }
+    // Drop only queued work from the previous page. Active and already cached
+    // photos stay deduplicated, even when users page through the list quickly.
+    productImageQueue.forEach(url=>productImageWarmUrls.delete(url));
     var pending=[];
     rows.forEach(function(row){
-      (row.imageUrls.length?row.imageUrls:[row.imageUrl]).forEach(function(url){
+      (Array.isArray(row.imageUrls)&&row.imageUrls.length?row.imageUrls:[row.imageUrl]).forEach(function(url){
         if(!/^https:\/\//i.test(url)||productImageWarmUrls.has(url))return;
         productImageWarmUrls.add(url);pending.push(url);
       });
     });
-    productImageQueue=pending.reverse().concat(productImageQueue);
+    productImageQueue=pending.reverse();
     runProductImagePreloads();
   }
   function runProductImagePreloads(){
@@ -1568,13 +1683,13 @@
     }
   }
   function ensureProductImages(id,resume,failed){
-    var item=productsCache.find(function(p){return (p.id||p.productCode)===id;});
+    var item=productByCode(id);
     if(!item||cachedProductImages(item))return true;
     failed=failed||function(error){toast(syyErrorMessage(error),'err');};
     if(productGalleryRead&&productGalleryRead.stamp===productImageStamp()){
       // A slow catalog should not block a user who has already opened one item.
       var catalogPending=true,targetStarted=false,completed=false,targetError;
-      var fallbackTimer=setTimeout(readTarget,1200);
+      var fallbackTimer=setTimeout(readTarget,350);
       productGalleryRead.promise.then(function(){
         catalogPending=false;clearTimeout(fallbackTimer);
         if(completed)return;
@@ -1620,9 +1735,43 @@
     document.getElementById('viewImgBox').innerHTML=skeletonBlock('images',1,'กำลังโหลดรูปสินค้า');document.getElementById('viewImgThumbs').innerHTML='';
     ensureProductImages(id,apply,function(error){if(viewingDocId!==id||intent!==productModalIntent||!document.getElementById('viewProductModal').classList.contains('active'))return;document.getElementById('viewImgBox').innerHTML='<div role="status">'+esc(syyErrorMessage(error))+'<button type="button" class="btn btn-ghost" data-image-retry onclick="loadViewProductImages(\''+escJs(id)+'\','+intent+')">ลองโหลดรูปอีกครั้ง</button></div>';});
   }
+  function editViewedProduct(){
+    if(!PRODUCT_CAN_EDIT||productPreview||!viewingDocId)return;
+    closeModal('viewProductModal');openEditModal(viewingDocId);
+  }
+  function carLabelsFor(item){
+    const ids=item.carIds||[];
+    const text=String(item.carModel||'');
+    if(!ids.length)return text?[text]:[];
+    const labels=text.split(', ');
+    if(text&&labels.length!==ids.length)return [text];
+    return Array.from(ids,(id,i)=>labels[i]&&labels[i]!==id?labels[i]:'ไม่พบข้อมูลรถ · '+id);
+  }
+  function renderProductLookup(item){
+    const zone=item.zoneId==='PENDING'?'รอดำเนินการ':item.zoneName&&item.zoneName!==item.zoneId?
+      [item.zoneId,item.zoneName].filter(Boolean).join(' · '):item.zoneId?'ไม่พบข้อมูลโซน · '+item.zoneId:'ยังไม่ได้กำหนดโซน';
+    const cars=carLabelsFor(item);
+    document.getElementById('viewStorage').innerHTML='<strong>ตำแหน่งจัดเก็บ</strong>'+esc(zone);
+    document.getElementById('viewCars').innerHTML='<strong>รุ่นรถที่ใช้ได้'+(cars.length?' ('+cars.length+')':'')+'</strong>'+
+      (cars.length?cars.map(label=>'<div>'+esc(label)+'</div>').join(''):'ยังไม่ได้ระบุรุ่นรถ');
+    const box=document.getElementById('viewCopy');box.replaceChildren();
+    [['รหัส',item.productCode||item.id],['P/N',item.partNumber],['บาร์โค้ด',item.barcode]].forEach(([label,value])=>{
+      if(!value)return;
+      const button=document.createElement('button');button.type='button';button.className='btn btn-ghost';
+      button.textContent='คัดลอก '+label+' · '+value;
+      button.onclick=async function(){
+        try{await navigator.clipboard.writeText(String(value));toast('คัดลอก'+label+'แล้ว');}
+        catch(e){const input=document.createElement('input');input.readOnly=true;input.value=value;box.append(input);input.select();
+          try{if(!document.execCommand('copy'))throw Error();toast('คัดลอกแล้ว');input.remove();}
+          catch(err){toast('เลือกข้อความแล้วกดคัดลอก','warn');input.onblur=()=>input.remove();}}
+      };
+      box.append(button);
+    });
+    document.getElementById('viewEdit').hidden=!PRODUCT_CAN_EDIT||productPreview;
+  }
   function openViewModal(docId,intent) {
     intent=intent||++productModalIntent;if(intent!==productModalIntent)return;
-    var item = productsCache.find(function (c) { return (c.id === docId || c.productCode === docId); });
+    var item = productByCode(docId);
     if (!item) { toast('ไม่พบข้อมูลสินค้า', 'err'); return; }
     cachedProductImages(item);
     viewingDocId = item.id || docId;
@@ -1630,6 +1779,14 @@
     viewProductImageIndex = Math.max(0, Math.min(parseInt(item.primaryImageIndex,10)||0, Math.max(0,viewProductImageUrls.length-1)));
     if(item.imageUrl){var preferred=viewProductImageUrls.indexOf(item.imageUrl);if(preferred>=0)viewProductImageIndex=preferred;}
 
+    renderProductSummary(item);
+    renderViewProductGallery();
+    openModal('viewProductModal');loadViewProductImages(docId,intent);
+  }
+
+  // A delayed full catalog or master update can supersede a preview already open.
+  // Refresh all textual fields together without resetting the selected photo.
+  function renderProductSummary(item){
     document.getElementById('viewProductName').innerText = item.productName || '(ไม่มีชื่อ)';
     document.getElementById('viewProductSub').innerHTML =
       '<span class="mono">' + esc(item.productCode || item.id) + '</span>' +
@@ -1649,18 +1806,14 @@
       { label: 'แบรนด์', value: item.brandName || '—' },
       { label: 'หมวดหมู่', value: item.categoryName || '—' },
       { label: 'ผู้จำหน่าย', value: item.vendorName || '—' },
-      { label: 'โซนจัดเก็บ', value: '📦 ' + (item.zoneName || '—') },
       { label: 'สต๊อกขั้นต่ำ', value: mn + ' ชิ้น' }
     ];
-    if (item.carModel) fields.push({ label: '🚗 รุ่นรถที่ใส่ได้', value: item.carModel, wide: true });
+    renderProductLookup(item);
     document.getElementById('viewFieldGrid').innerHTML = fields.map(function (f) {
       return '<div class="view-field-tile' + (f.wide ? ' wide' : '') + '"><div class="vft-label">' + esc(f.label) + '</div><div class="vft-value">' + esc(f.value) + '</div></div>';
     }).join('');
 
-    renderViewProductGallery();
-
     renderViewBarcodeSection(item);
-    openModal('viewProductModal');loadViewProductImages(docId,intent);
   }
 
   // ★ บาร์โค้ดที่ระบบสร้างเองเป็น EAN-13 เสมอ แต่บาร์โค้ดจริงจากผู้ผลิตที่พิมพ์ได้แล้ว (ตามที่ยืนยันไว้)
@@ -1952,7 +2105,18 @@ function updateProductRecordCounts(text){['recordCount','recordCountToolbar'].fo
 });})();
 </script>
 <script>
-syyViewRegister('product',function(){return {search:document.getElementById('tableSearchInput').value,page:currentPage,scroll:document.querySelector('.table-wrap')?.scrollTop||0};},function(v){document.getElementById('tableSearchInput').value=v.search||'';currentPage=Math.max(1,Number(v.page)||1);if(productInitialized)filterAndRenderTable();requestAnimationFrame(function(){var wrap=document.querySelector('.table-wrap');if(wrap)wrap.scrollTop=v.scroll||0;});});
+syyViewRegister('product',function(){
+  return {search:document.getElementById('tableSearchInput').value,mode:document.getElementById('productSearchMode').value,
+    noBarcode:document.getElementById('filterNoBarcode').checked,noImage:document.getElementById('filterNoImage').checked,
+    page:currentPage,scroll:document.querySelector('.table-wrap')?.scrollTop||0};
+},function(v){
+  document.getElementById('tableSearchInput').value=v.search||'';
+  document.getElementById('productSearchMode').value=v.mode||'';
+  document.getElementById('filterNoBarcode').checked=!!v.noBarcode;
+  document.getElementById('filterNoImage').checked=!!v.noImage;
+  currentPage=Math.max(1,Number(v.page)||1);productScrollRestore=Number(v.scroll)||0;
+  if(productInitialized)filterAndRenderTable();
+});
 </script>
 </body>
 </html>

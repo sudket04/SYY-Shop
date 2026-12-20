@@ -1307,9 +1307,9 @@ async function main(){
     const searchCall=await p.evaluate(()=>apiCalls.find(x=>x.fn==='getQuotationListData'));assert.equal(searchCall.args[1].search.number,'ARCHIVE');assert.equal(searchCall.args[1].pageSize,50);
     assert.deepEqual(p.errors,[]);await p.close();
   });
-  await check('CSV exports only filtered rows, reports the count and performs no Firestore read',async()=>{
+  await check('XLSX exports only filtered rows, reports the count and performs no Firestore read',async()=>{
     const p=await pageFor('Master_Products.html');await p.evaluate(()=>{filteredProducts=['=unsafe formula','\t=unsafe formula','  +unsafe formula','safe name'].map(productName=>Object.assign({},fixtureProduct,{productName}));window.exportedBlob=null;URL.createObjectURL=blob=>{exportedBlob=blob;return 'blob:fixture';};HTMLAnchorElement.prototype.click=function(){};window.readsBefore=apiCalls.length;exportAllProductFields();});
-    const csv=await p.evaluate(()=>exportedBlob.text());assert.match(csv,/'=unsafe formula/);assert(csv.includes("'\t=unsafe formula"));assert(csv.includes("'  +unsafe formula"));assert.equal(csv.trim().split('\r\n').length,5);
+    const sheet=await p.evaluate(()=>exportedBlob.text());assert(sheet.startsWith('PK'));assert(sheet.includes('=unsafe formula'));assert(!sheet.includes('<f>'));assert(sheet.includes('state="frozen"'));assert.equal((sheet.match(/<row r=/g)||[]).length,5);
     assert.match(await p.locator('#toastWrap').innerText(),/4 รายการตามตัวกรอง/);assert.equal(await p.evaluate(()=>apiCalls.length),await p.evaluate(()=>readsBefore));assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('PDF generation keeps the saved snapshot and guards closing or changing the document mid-render',async()=>{
@@ -1403,7 +1403,7 @@ async function main(){
     // Export every match, including rows not loaded in the table, with the real cursor implementation.
     await p.locator('#tableSearchInput').fill('อะไหล่ 99');await p.waitForFunction(()=>filteredProducts.length===111); assert.equal(await p.evaluate(()=>apiCalls.length),baselineCalls);
     const download=p.waitForEvent('download');await p.evaluate(()=>exportAllProductFields());const file=await download;
-    const csv=fs.readFileSync(await file.path(),'utf8');assert.equal(csv.trim().split('\r\n').length,112);assert.match(csv,/P09999/);
+    const sheet=fs.readFileSync(await file.path(),'utf8');assert(file.suggestedFilename().endsWith('.xlsx'));assert.equal((sheet.match(/<row r=/g)||[]).length,112);assert.match(sheet,/P09999/);
     assert.equal(await p.evaluate(()=>apiCalls.some(x=>/^(save|delete|issue)/.test(x.fn))),false);
     await p.evaluate(()=>{apiFailure='getAllProducts';loadTable(true);});await p.waitForFunction(()=>document.getElementById('toastWrap')?.innerText.includes('ข้อมูลเดิม'));assert.match(await p.locator('#productBody').innerText(),/อะไหล่/);
     await p.evaluate(()=>{apiFailure='';loadTable(true);});await p.waitForFunction(()=>filteredProducts.length===111&&document.querySelectorAll('#productBody tr').length===100);
@@ -1804,8 +1804,9 @@ async function main(){
     assert.equal(await p.evaluate(()=>document.readyState),'interactive');
     assert.deepEqual(await p.evaluate(()=>apiCalls.map(call=>call.fn)),['getAllProducts','getProductImageCatalog']);
     await p.evaluate(()=>{apiFailure='getAllMasterDropdowns';openEditModal('P1');});await p.waitForFunction(()=>!productMastersLoading);
-    assert.match(await p.locator('#productBody').innerText(),/Test Part/);assert.equal(await p.locator('#productModal.active').count(),0);
-    await p.evaluate(()=>{apiFailure='';openEditModal('P1');});await p.locator('#productModal.active').waitFor();assert.equal(await p.locator('#inp_productName').inputValue(),'Test Part');
+    assert.match(await p.locator('#productBody').innerText(),/Test Part/);assert.equal(await p.locator('#productModal.active').count(),1);
+    assert.equal(await p.locator('#modalBtnSave').getAttribute('aria-disabled'),'true');
+    await p.evaluate(()=>{apiFailure='';});await p.locator('#referenceStatus button').click();await p.waitForFunction(()=>productMastersReady);await p.locator('#productModal.active').waitFor();assert.equal(await p.locator('#inp_productName').inputValue(),'Test Part');
     assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getAllMasterDropdowns').length),2);await heldAsset.fulfill({status:204,body:''});await p.waitForLoadState();assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Malformed product responses show retry, preserve valid old rows and a valid empty result remains distinct',async()=>{
@@ -2057,7 +2058,7 @@ async function main(){
     await p.evaluate(()=>{DASH.year=2026;DASH.month=10;DASH.gran='m';const timestamp='2026-10-31T17:01:00Z';DASH.movements=[{id:'boundary',docNo:'B',billNo:'SI-20261101-0001',timestamp,ts:new Date(timestamp),type:'OUT',reason:'ขายหน้าร้าน',qty:1,unitPrice:10.25,costPrice:1,user:'original',productCode:'P1'}];dashBuildAggregates();dashOpenDoc('sales');});
     assert.equal(await p.evaluate(()=>dashPeriod().cur.salesValue),10.25);assert.match(await p.locator('#dashDrawerRoot tbody').innerText(),/01\/11\/2569/);assert.match(await p.locator('#dashDrawerRoot tbody').innerText(),/00:01/);const detail=await p.evaluate(()=>syyMovementDetailHtml({docNo:'B',complete:true,movements:[{qty:1,unitPrice:10.25,hasUnitPrice:true,timestamp:'2026-10-31T17:01:00Z'}]}));assert.match(detail,/01\/11\/2569/);assert.match(detail,/00:01/);const missing=await p.evaluate(()=>syyMovementDetailHtml({docNo:'B',complete:true,movements:[{qty:0,hasQty:false,unitPrice:0,hasUnitPrice:true,timestamp:null}]}));assert.match(missing,/ไม่ทราบจำนวนครบ/);assert.match(missing,/ไม่ระบุวันเวลา/);assert.doesNotMatch(missing,/฿ 0\.00/);assert.deepEqual(p.errors,[]);await foreign.close();
   });
-  await check('Product gallery preloads all pages and shares metadata with view and edit',async()=>{
+  await check('Product gallery preloads visible assets and shares metadata with view and edit',async()=>{
     const p=await pageFor('Master_Products.html');
     const assets=new Set();
     await p.route('https://images.invalid/**',route=>{
@@ -2080,8 +2081,8 @@ async function main(){
     await p.evaluate(()=>{closeModal('viewProductModal');openEditModal('P0');});await p.locator('#productModal.active').waitFor();assert.equal(await p.locator('#inp_productName').inputValue(),'Part 0');assert(await p.locator('#productImageSlots .sk').count()>0);await p.locator('#inp_productName').fill('User draft');
     await p.evaluate(()=>{apiHold='';apiPending.shift()();});await p.waitForFunction(()=>productImagesReady);assert.equal(await p.locator('#inp_productName').inputValue(),'User draft');assert.equal(await p.evaluate(()=>productImageUrls[0]),'https://images.invalid/P0.jpg');assert.equal(await p.evaluate(()=>syyDraftDirty('product')),true);await p.locator('#inp_productName').fill('Part 0');assert.equal(await p.evaluate(()=>syyDraftDirty('product')),false);
     await p.waitForFunction(()=>productImageQueue.length===0&&activeImagePreloads===0);
-    assert.equal(assets.size,8);
-    assert(assets.has('/P124.jpg'));
+    assert.equal(assets.size,3);
+    assert(!assets.has('/P124.jpg'));
     await p.evaluate(()=>{closeProductModal(true);openViewModal('P124');});
     assert.equal(await p.locator('#viewImgBox .sk').count(),0);
     assert.equal(await p.locator('#viewProductName').innerText(),'Part 124');
@@ -2269,6 +2270,7 @@ async function main(){
     assert.deepEqual(totals,[300,0,0,0]);assert.deepEqual(p.errors,[]);await p.close();
   });
   await require('./support/quality-ui.cjs')({pageFor,check,context,output});
+  await require('./support/grid-ui.cjs')({pageFor,check,output});
   await hybridContext.close();
   console.log('PASS: '+cases+' browser regression groups');
   fs.writeFileSync(path.join(output,'browser-result.json'),JSON.stringify({passed:cases,failed:0,environment:'Local Chromium with mocked Apps Script gateway; no production access'},null,2));

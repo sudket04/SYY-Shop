@@ -302,3 +302,346 @@ syyOnReady(function(){document.documentElement.lang='th';if(!document.title){var
   new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes.forEach(function(n){if(n.nodeType===1)init(n);});});refresh();}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['value','disabled','hidden','class','style']});
 })();
 </script>
+
+<script>
+/* Single-sheet XLSX for list exports. Inline strings preserve identifiers and
+   never turn user data into formulas. No CDN, server upload or Excel automation. */
+function syyWorkbook(columns, rows) {
+  const xml = value => String(value).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g,'')
+    .replace(/_x([0-9a-f]{4})_/gi,'_x005F_x$1_').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const letters = i => (i>=26?letters(Math.floor(i/26)-1):'')+String.fromCharCode(65+i%26);
+  const widths = columns.map(()=>12);
+  function row(values, n) {
+    return '<row r="'+n+'">'+values.map((v,i)=>{
+      if(v==null)v='';
+      const addr=letters(i)+n;
+      if(String(v).length>32767)throw Error('ข้อความเกินขนาดเซลล์ Excel ที่ '+addr);
+      widths[i]=Math.min(64,Math.max(widths[i],Math.ceil(String(v).length*1.25)+4));
+      if(typeof v==='number'&&Number.isFinite(v))return '<c r="'+addr+'"><v>'+v+'</v></c>';
+      return '<c r="'+addr+'" t="inlineStr" s="'+(n===1?1:0)+'"><is><t xml:space="preserve">'+xml(v)+'</t></is></c>';
+    }).join('')+'</row>';
+  }
+  const data=[row(columns.map(c=>c.label),1)];
+  rows.forEach((r,n)=>data.push(row(columns.map(c=>syyGridValue(r,c)),n+2)));
+  const ns='http://schemas.openxmlformats.org/', main=ns+'spreadsheetml/2006/main', rel=ns+'officeDocument/2006/relationships';
+  const type='application/vnd.openxmlformats-officedocument.spreadsheetml.';
+  const relationships=items=>'<Relationships xmlns="'+ns+'package/2006/relationships">'+items.map(([kind,path],i)=>
+    '<Relationship Id="rId'+(i+1)+'" Type="'+rel+'/'+kind+'" Target="'+path+'"/>').join('')+'</Relationships>';
+  const files={
+    '[Content_Types].xml':'<Types xmlns="'+ns+'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'+
+      [['workbook','sheet.main'],['styles','styles'],['worksheets/sheet1','worksheet']].map(([path,kind])=>'<Override PartName="/xl/'+path+'.xml" ContentType="'+type+kind+'+xml"/>').join('')+'</Types>',
+    '_rels/.rels':relationships([['officeDocument','xl/workbook.xml']]),
+    'xl/workbook.xml':'<workbook xmlns="'+main+'" xmlns:r="'+rel+'"><sheets><sheet name="SYY Shop" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    'xl/_rels/workbook.xml.rels':relationships([['worksheet','worksheets/sheet1.xml'],['styles','styles.xml']]),
+    'xl/styles.xml':'<styleSheet xmlns="'+main+'"><fonts count="2"><font><sz val="11"/><name val="Tahoma"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Tahoma"/></font></fonts>'+
+      '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF204F80"/></patternFill></fill></fills>'+
+      '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf xfId="0" numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf xfId="0" fontId="1" fillId="2" borderId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
+    'xl/worksheets/sheet1.xml':'<worksheet xmlns="'+main+'"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+
+      widths.map((w,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>').join('')+'</cols><sheetData>'+data.join('')+'</sheetData><autoFilter ref="A1:'+letters(columns.length-1)+(rows.length+1)+'"/></worksheet>'
+  };
+  // Store-only ZIP. Members have fixed ASCII paths, sizes and CRCs known before writing.
+  const crcTable=Array.from({length:256},(_,n)=>{for(let j=0;j<8;j++)n=(n&1)?(n>>>1)^0xedb88320:n>>>1;return n;});
+  const short=n=>[n&255,n>>>8&255], long=n=>short(n).concat(short(n>>>16));
+  const body=[], directory=[], enc=new TextEncoder();
+  let offset=0;
+  for(const [path,content] of Object.entries(files)){
+    const name=enc.encode(path),bytes=enc.encode(content);
+    let crc=-1;
+    for(let i=0;i<bytes.length;i++)crc=crcTable[(crc^bytes[i])&255]^(crc>>>8);
+    const meta=[20,0,0,0,0,0,0,0,33,0,...long(~crc),...long(bytes.length),...long(bytes.length),...short(name.length),0,0];
+    const header=new Uint8Array([80,75,3,4,...meta,...name]);
+    body.push(header,bytes);
+    directory.push(new Uint8Array([80,75,1,2,20,0,...meta,...Array(10).fill(0),...long(offset),...name]));
+    offset+=header.length+bytes.length;
+  }
+  const count=short(directory.length), size=directory.reduce((s,e)=>s+e.length,0);
+  return new Blob([...body,...directory,new Uint8Array([80,75,5,6,0,0,0,0,...count,...count,...long(size),...long(offset),0,0])],{type:type+'sheet'});
+}
+function syyGridValue(row,c){
+  let v=c.value?c.value(row):row[c.col];
+  if(v==null||v==='')return '';
+  if(!c.value&&c.type==='date')return thDate(v,!!c.time);
+  if(c.type==='number'&&Number.isFinite(Number(v)))return Number(v);
+  return String(v);
+}
+function syySaveWorkbook(key,columns,rows){
+  if(!rows.length||!columns.length)throw Error('ไม่มีข้อมูลสำหรับส่งออก');
+  const url=URL.createObjectURL(syyWorkbook(columns,rows)),a=document.createElement('a');
+  a.href=url;a.download='SYY_'+key+'_'+new Date(Date.now()+25200000).toISOString().slice(0,10)+'.xlsx';
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+</script>
+
+<style>
+.syy-grid-tools{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;padding:6px 12px;flex:none;border-top:1px solid #e2e8f0}
+.syy-grid-tools button,.syy-grid-dialog button{font:inherit;font-size:13px;color:#204e80;background:white;border:1px solid #cbd8e8;border-radius:8px;min-height:35px;padding:5px 10px;cursor:pointer}
+.syy-grid-tools button:hover,.syy-grid-dialog button:hover{background:#eef6ff}
+.syy-grid-tools button:disabled,.syy-grid-dialog button:disabled{opacity:.55;cursor:default}
+.syy-grid-dialog{font:inherit;color:#132e50;background:white;width:min(560px,94vw);max-height:88dvh;padding:0;border:0;border-radius:14px;box-shadow:0 18px 60px #12284440}
+.syy-grid-dialog::backdrop{background:#11294766}
+.syy-grid-dialog header,.syy-grid-dialog footer{position:sticky;z-index:2;display:flex;align-items:center;gap:8px;padding:12px 16px;background:#f7faff}
+.syy-grid-dialog header{top:0;justify-content:space-between}.syy-grid-dialog footer{bottom:0;justify-content:flex-end}
+.syy-grid-dialog section{padding:14px 16px}.syy-grid-dialog label{display:flex;gap:8px;align-items:center;margin:0;min-height:36px;font-size:14px}
+.syy-grid-dialog input[type=checkbox],.syy-grid-dialog input[type=radio]{width:17px;height:17px;flex:none}
+.syy-grid-dialog .sg-primary{background:#204f80;color:white}
+.syy-grid-dialog .sg-field{padding:8px 0;border-bottom:1px solid #edf2fa;overflow-wrap:anywhere;white-space:pre-line}
+.syy-grid-dialog small{display:block;color:#52677e;font-size:13px}
+.syy-grid-dialog .sg-item{display:flex;align-items:center;gap:4px;padding:5px 0;border-bottom:1px solid #edf2fa;cursor:grab}
+.sg-item label{flex:1;min-width:0;overflow-wrap:anywhere}.sg-item select{max-width:100px;min-height:34px;font:inherit;font-size:13px}
+.sg-item button{padding:4px 8px}.sg-item.sg-over{border-top:2px solid #205c97}
+table.syy-grid [hidden]{display:none!important}
+.syy-grid button[data-grid-view]{cursor:pointer;font-family:inherit}
+.syy-grid button[data-grid-view]:hover{text-decoration:underline}
+.syy-grid tbody tr[tabindex]:focus-visible{outline:2px solid #2670bc;outline-offset:-3px}
+.syy-grid .sg-grip{position:absolute;top:0;right:-2px;width:8px;height:100%;cursor:col-resize;touch-action:none;z-index:2}
+.syy-grid th:has(.sg-grip){overflow:visible}
+@media(min-width:768px){table.syy-grid .sg-pinned{position:sticky!important;background-color:var(--surface,#fff);z-index:3}table.syy-grid thead .sg-pinned{z-index:8;background-color:#f1f5fa}}
+@media(max-width:767px){.sg-grip{display:none}.syy-grid-dialog .sg-item{flex-wrap:wrap}.sg-item label{min-width:110px}}
+@media print{.syy-grid-tools,.syy-grid-dialog,.sg-grip{display:none!important}}
+</style>
+<script>
+/* Bind a list to explicit public fields, never infer export data from arbitrary
+   Firestore properties, DOM controls or user-supplied preference keys. */
+function syyGridDialog(title){
+  const d=document.createElement('dialog');
+  d.className='syy-grid-dialog';d.setAttribute('aria-label',title);
+  d.innerHTML='<header><strong></strong><button type="button" aria-label="ปิด">×</button></header><section></section><footer></footer>';
+  d.querySelector('strong').textContent=title;d.querySelector('button').onclick=()=>d.close();
+  d.addEventListener('close',()=>d.remove(),{once:true});
+  d.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){e.preventDefault();d.close();}});
+  document.body.appendChild(d);d.showModal();
+  return d;
+}
+function syyGridDetails(row,columns,title){
+  const d=syyGridDialog(title||'รายละเอียด'),panel=d.querySelector('section');
+  columns.forEach(c=>{
+    const box=document.createElement('div'),label=document.createElement('small');
+    box.className='sg-field';label.textContent=c.label;
+    const value=syyGridValue(row,c);
+    box.append(label,document.createTextNode(value===''?'—':String(value)));panel.append(box);
+  });
+  d.querySelector('footer').remove();
+}
+function syyListGrid(body,config){
+  if(!body.gridController)body.gridController=syyCreateListGrid(body,config.key);
+  body.gridController.update(config);
+}
+function syyCreateListGrid(body,key){
+  const table=body.closest('table');let pref='columns:2:'+key;
+  table.classList.add('syy-grid');
+  const initialWidth=table.style.width,initialMin=table.style.minWidth;
+  let cfg,layout=syyViewPreference(pref)||{},queued=false;
+  const tools=document.createElement('div');
+  tools.className='syy-grid-tools';
+  tools.innerHTML='<button type="button">จัดคอลัมน์</button><button type="button">Excel ▾</button>';
+  const [customize,download]=tools.children;
+  (table.closest('.table-wrap,.table-container')||table).insertAdjacentElement('beforebegin',tools);
+  function definitions(){return cfg.columns.map(c=>({...c,col:c.col||c.id}));}
+  function sequence(){
+    const fields=definitions(),order=Array.isArray(layout.order)?layout.order:[];
+    const rank=c=>order.includes(c.col)?order.indexOf(c.col):order.length;
+    return fields.sort((a,b)=>rank(a)-rank(b));
+  }
+  function visible(c){return c.required||!Array.isArray(layout.hidden)||!layout.hidden.includes(c.col);}
+  function side(c){const value=layout.pin?.[c.col];return value==='left'||value==='right'?value:'';}
+  function ordered(){const rank=c=>side(c)==='left'?0:side(c)==='right'?2:1;return sequence().sort((a,b)=>rank(a)-rank(b));}
+  function save(){syyViewPreference(pref,layout);apply();}
+  function measure(c){
+    const ctx=document.createElement('canvas').getContext('2d');ctx.font='14px Tahoma, sans-serif';
+    let w=ctx.measureText(c.label).width+66;
+    cfg.page.forEach(row=>{w=Math.max(w,ctx.measureText(String(syyGridValue(row,c))).width+36);});
+    return Math.min(620,Math.max(85,Math.ceil(w)));
+  }
+  function setWidth(c,width){
+    layout.width={...layout.width,[c.col]:Math.round(Math.max(72,Math.min(800,width)))};
+    save();
+  }
+  function grip(el,c){
+    if(el.querySelector('.sg-grip'))return;
+    if(getComputedStyle(el).position==='static')el.style.position='relative';
+    const handle=document.createElement('span');handle.className='sg-grip';handle.title='ลากเพื่อปรับขนาด · ดับเบิลคลิกเพื่อพอดี';
+    handle.onclick=e=>e.stopPropagation();
+    handle.ondblclick=e=>{e.stopPropagation();setWidth(c,measure(c));};
+    handle.onpointerdown=e=>{
+      if(e.button!==0)return;
+      e.preventDefault();e.stopPropagation();handle.setPointerCapture(e.pointerId);
+      const x=e.clientX,start=el.getBoundingClientRect().width;
+      handle.onpointermove=ev=>{el.style.width=Math.max(72,start+ev.clientX-x)+'px';};
+      handle.onpointerup=ev=>{handle.onpointermove=null;setWidth(c,start+ev.clientX-x);};
+      handle.onpointercancel=()=>{handle.onpointermove=null;apply();};
+    };
+    el.append(handle);
+  }
+  // Keep original cell identities across incremental row patches and header rebuilds.
+  function apply(){
+    const head=table.tHead?.rows[0];if(!head)return;
+    const cols=definitions(),start=cfg.start||0,end=start+cols.length;
+    const byKey=new Map(cols.map((c,i)=>[c.col,i+start]));
+    const sorted=ordered(),indexes=sorted.map(c=>byKey.get(c.col));
+    const group=table.querySelector('colgroup');
+    const slots=[];
+    function arrange(parent,isCol){
+      if(!parent||parent.children.length!==head.children.length||parent.children.length<end)return;
+      const cells=Array.from(parent.children);
+      if(!isCol&&cells.some(cell=>cell.colSpan>1))return;
+      cells.forEach((cell,i)=>{if(cell.syySlot==null)cell.syySlot=i;});
+      const canonical=cells.slice().sort((a,b)=>a.syySlot-b.syySlot);
+      const target=[...canonical.slice(0,start),...indexes.map(i=>canonical[i]),...canonical.slice(end)];
+      target.forEach((cell,i)=>{
+        if(parent.children[i]!==cell)parent.insertBefore(cell,parent.children[i]);
+        if(i<start||i>=end)return;
+        const c=sorted[i-start];
+        cell.hidden=!visible(c);
+        if(isCol||parent===head){
+          if(cell.syyInitialWidth===undefined)cell.syyInitialWidth=cell.style.width;
+          const w=layout.width?.[c.col];
+          cell.style.width=Number.isInteger(w)&&w>=72&&w<=800?w+'px':cell.syyInitialWidth;
+          if(!isCol)grip(cell,c);
+        }else cell.dataset.label=c.label;
+      });
+      if(!isCol)slots.push(target);
+    }
+    arrange(head,false);arrange(group,true);
+    Array.from(body.rows).forEach((tr,i)=>{
+      if(!cfg.page[i]||tr.cells.length!==head.cells.length)return;
+      tr.tabIndex=0;tr.title='ดับเบิลคลิกหรือกด Enter เพื่อดูรายละเอียด';arrange(tr,false);
+    });
+    if(!slots.length)return;
+    const fields=sorted.filter(visible);
+    if(fields.some(c=>layout.width?.[c.col])){
+      const total=fields.reduce((s,c)=>s+(Number(layout.width[c.col])||c.width||140),0);
+      table.style.width=(total+start*48+(head.cells.length-end)*120)+'px';
+      table.style.minWidth='100%';
+    }else{table.style.width=initialWidth;table.style.minWidth=initialMin;}
+    const widths=slots[0].map(el=>el.offsetWidth);
+    let left=0,right=slots[0].slice(end).reduce((s,el)=>s+(el.classList.contains('col-sticky-right')?el.offsetWidth:0),0);
+    function pin(i,dir,value){
+      slots.forEach(row=>{
+        const cell=row[i];cell.classList.toggle('sg-pinned',!!dir);
+        cell.style.left=dir==='left'?value+'px':'';
+        cell.style.right=dir==='right'?value+'px':'';
+      });
+    }
+    sorted.forEach((c,k)=>{const dir=side(c);if(dir!=='right'){pin(start+k,dir,left);if(dir)left+=widths[start+k];}});
+    for(let k=sorted.length-1;k>=0;k--)if(side(sorted[k])==='right'){pin(start+k,'right',right);right+=widths[start+k];}
+  }
+  function schedule(){if(!queued){queued=true;queueMicrotask(()=>{queued=false;apply();});}}
+  if(typeof ResizeObserver!=='undefined'){
+    const observer=new ResizeObserver(()=>{if(table.isConnected&&Object.keys(layout.pin||{}).length)schedule();});
+    observer.observe(table);
+  }
+  function activate(e){
+    if(e.type!=='click'&&e.target.closest('button,a,input,textarea,label,select,[contenteditable],.syy-select,[role="button"],[role="combobox"]'))return;
+    const tr=e.target.closest('tr');if(!tr||tr.parentElement!==body||tr.cells.length<2)return;
+    const row=cfg.page[tr.sectionRowIndex];if(!row)return;
+    if(e.type==='dblclick'&&tr.hasAttribute('ondblclick'))return;
+    e.preventDefault();e.stopPropagation();
+    if(cfg.open)cfg.open(row);else syyGridDetails(row,definitions(),cfg.title);
+  }
+  body.addEventListener('click',e=>{if(e.target.closest('[data-grid-view]'))activate(e);});
+  body.addEventListener('dblclick',activate);
+  body.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.repeat)activate(e);});
+  customize.onclick=()=>{
+    const d=syyGridDialog('จัดคอลัมน์'),panel=d.querySelector('section'),foot=d.querySelector('footer');
+    let rows=sequence().map(c=>({...c,show:visible(c),pin:side(c)})),drag=-1,reset=false;
+    function move(from,to){if(from<0||to<0||to>=rows.length)return;rows.splice(to,0,rows.splice(from,1)[0]);paint();panel.children[to].querySelector('button:not(:disabled)')?.focus();}
+    function paint(){
+      panel.replaceChildren();
+      rows.forEach((c,i)=>{
+        const item=document.createElement('div');item.className='sg-item';item.draggable=true;
+        item.innerHTML='<label><input type="checkbox"></label><select data-syy-no-search="true"><option value="">ไม่ตรึง</option><option value="left">ตรึงซ้าย</option><option value="right">ตรึงขวา</option></select><button>↑</button><button>↓</button>';
+        const [label,select,up,down]=item.children,box=label.firstChild;
+        label.append(c.label);box.checked=c.show;box.disabled=!!c.required||!!cfg.picker;box.onchange=()=>c.show=box.checked;
+        select.value=c.pin;select.setAttribute('aria-label','ตรึง '+c.label);select.onchange=()=>c.pin=select.value;
+        up.disabled=!i;down.disabled=i===rows.length-1;up.setAttribute('aria-label','เลื่อนขึ้น '+c.label);down.setAttribute('aria-label','เลื่อนลง '+c.label);
+        up.onclick=()=>move(i,i-1);down.onclick=()=>move(i,i+1);
+        item.ondragstart=e=>{drag=i;e.dataTransfer.setData('text/plain',String(i));};
+        item.ondragend=()=>drag=-1;
+        item.ondragover=e=>{e.preventDefault();item.classList.add('sg-over');};
+        item.ondragleave=()=>item.classList.remove('sg-over');
+        item.ondrop=e=>{e.preventDefault();move(drag,i);drag=-1;};
+        panel.append(item);
+      });
+    }
+    paint();foot.innerHTML='<button>คืนค่าเริ่มต้น</button><button>ปรับพอดี</button><button class="sg-primary">บันทึก</button>';
+    foot.children[0].onclick=()=>{reset=true;rows=definitions().map(c=>({...c,show:true,pin:''}));paint();};
+    const current=cfg;
+    function commit(auto){
+      if(!rows.some(c=>c.show))return alert('เลือกอย่างน้อย 1 คอลัมน์');
+      if(current.columns.map(c=>c.col||c.id).join()!==cfg.columns.map(c=>c.col||c.id).join())return d.close();
+      layout={order:rows.map(c=>c.col),hidden:rows.filter(c=>!c.show).map(c=>c.col),pin:Object.fromEntries(rows.map(c=>[c.col,c.pin])),
+        width:auto?Object.fromEntries(rows.map(c=>[c.col,measure(c)])):reset?{}:layout.width};
+      save();d.close();
+    }
+    foot.children[1].onclick=()=>commit(true);foot.children[2].onclick=()=>commit(false);
+  };
+
+  function exportMenu(){
+    const d=syyGridDialog('ส่งออก Excel (.xlsx)'),panel=d.querySelector('section'),foot=d.querySelector('footer');
+    let revision=cfg,selected='page',onlyVisible=true;
+    foot.innerHTML='<button class="sg-primary">ดาวน์โหลด</button>';
+    const submit=foot.firstChild;
+    function paint(){
+      revision=cfg;
+      const more=cfg.pager?.hasMore(),loading=cfg.pager?.busy();
+      const scopes=[['page','เฉพาะหน้าปัจจุบัน',cfg.page],['filtered','ทั้งหมดตามตัวกรอง',cfg.filtered],['all',cfg.scope||'ทั้งหมด',cfg.all]];
+      if(cfg.selected)scopes.push(['selected','เฉพาะที่เลือก',cfg.selected()]);
+      panel.replaceChildren();
+      scopes.forEach(([id,label,rows])=>{
+        const el=document.createElement('label'),radio=document.createElement('input');
+        radio.type='radio';radio.name='scope';radio.value=id;radio.checked=selected===id;
+        const incomplete=more&&(id==='all'||id==='filtered');
+        radio.disabled=incomplete||!rows.length;
+        radio.onchange=()=>{selected=id;submit.disabled=false;};
+        el.append(radio,label+' · '+(incomplete?'ยังโหลดไม่ครบ':rows.length+' รายการ'));panel.append(el);
+      });
+      if(more){
+        const load=document.createElement('button');load.disabled=loading;
+        load.textContent=loading?'กำลังโหลด…':'โหลดให้ครบช่วงที่เลือกก่อนส่งออกทั้งหมด';
+        load.onclick=()=>{load.disabled=true;cfg.pager.next(true);};
+        panel.append(load);submit.disabled=!cfg.page.length;
+      }
+      const columns=document.createElement('label');
+      columns.innerHTML='<input type="checkbox" checked> เฉพาะคอลัมน์ที่แสดง';
+      columns.firstChild.checked=onlyVisible;columns.firstChild.onchange=()=>onlyVisible=columns.firstChild.checked;
+      panel.append(columns);
+      submit.disabled=!panel.querySelector('input[type=radio]:checked:not(:disabled)')||!!cfg.blocked;
+      submit.onclick=()=>{
+        if(revision!==cfg){paint();return;}
+        const rows=scopes.find(a=>a[0]===selected)[2];
+        if(!rows.length||cfg.blocked)return;
+        let fields=ordered().filter(c=>c.export!==false);
+        if(columns.firstChild.checked)fields=fields.filter(visible);
+        else if(cfg.allFields)fields=cfg.allFields;
+        try{syySaveWorkbook(key,fields,rows);d.close();}catch(err){alert(err.message);}
+      };
+    }
+    paint();refreshDialog=paint;d.addEventListener('close',()=>{refreshDialog=null;});
+  }
+  let refreshDialog;
+  download.onclick=exportMenu;
+  return {exportMenu,customize:()=>customize.click(),update(next){
+    if(key!==next.key){key=next.key;pref='columns:2:'+key;layout=syyViewPreference(pref)||{};}
+    cfg=next;
+    if(cfg.picker){
+      tools.hidden=true;tools.style.display='none';
+      cfg.picker.onclick=()=>{closeColumnPicker();customize.click();};
+    }
+    if(cfg.exportButton){
+      download.hidden=true;cfg.exportButton.onclick=exportMenu;
+      cfg.exportButton.disabled=!!cfg.blocked;
+    }
+    schedule();if(refreshDialog)refreshDialog();
+  }};
+}
+function syyMasterGrid(body,key,cols,all,filtered,page){
+  const columns=cols.map(c=>c.col==='_taxStatus'?{...c,value:r=>[r.Tax_ID,r.Branch].filter(Boolean).join(' · ')}:c);
+  syyListGrid(body,{key,columns,start:1,all,filtered,page});
+}
+function syyLogGrid(body,all,filtered,labels){
+  syyListGrid(body,{key:body.id,all,filtered,page:filtered,scope:'ทั้งหมดที่โหลดในประวัติ',columns:[
+    {col:'timestamp',label:'เวลา',type:'date',time:true},{col:'username',label:'ผู้ใช้'},
+    {col:'action',label:'การกระทำ',value:r=>labels[r.action]||r.action},{col:'label',label:'รายละเอียด'},
+    {col:'docId',label:'รหัสเอกสาร'},{col:'success',label:'ผล',value:r=>r.success?'สำเร็จ':'ไม่สำเร็จ'}]});
+}
+</script>

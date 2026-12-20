@@ -1571,7 +1571,7 @@
   }
 
   function dashProductMatches(product,query){
-    return [product.productCode,product.productName,product.brandName,product.partNumber,product.barcode].join(' ').toLowerCase().includes(query);
+    return [product.productCode,product.productName,product.brandName,product.partNumber,product.barcode,product.zoneName,product.carModel].join(' ').toLowerCase().includes(query);
   }
   function dashHealthCriteria(){
     return JSON.stringify([DASH.tab,DASH.deadRule,DASH.search,DASH.fCat,DASH.fBrand,DASH.fPart,DASH.sortKey,DASH.sortDir]);
@@ -1610,6 +1610,10 @@
     dashRenderHealthHead(false);
 
     var tbody=document.getElementById('dashHealthBody');
+    syyListGrid(tbody,{key:'dashboard',columns:DASH_COLS.slice(0,-1).map(([label,col])=>({
+      label,col,type:NUMK[col]?'number':'text',value:r=>col==='name'?r.p.productName:col==='cat'?r.p.categoryName:r[col]
+    })),page:sorted.slice(offset,offset+50),filtered:sorted,all:DASH.health.rows,open:r=>dashOpenProduct(r.code),
+      allFields:dashReportFields(),exportButton:document.getElementById('btnDashExport')});
     if(!DASH.products.length){
       tbody.innerHTML=emptyStateHtml(10,{icon:'🛒',title:'ยังไม่มีข้อมูลสินค้า',sub:'เพิ่มสินค้าในเมนู “จัดการสินค้า”',actions:[{label:'ไปที่จัดการสินค้า',primary:true,onclick:"switchPage('products')"}]});
     } else if(!sorted.length){
@@ -1619,7 +1623,7 @@
         var p=r.p;
         var qtyStyle = r.qty<=0?'color:var(--danger);font-weight:600':(r.qty<=r.rop?'color:var(--warn);font-weight:600':'color:var(--ink)');
         var sel = DASH.openCode===r.code;
-        return '<tr style="border-bottom:1px solid var(--line-soft);cursor:pointer;'+(sel?'background:var(--primary-soft)':'')+'" ondblclick="dashOpenProduct(\''+escJs(r.code)+'\')">'+
+        return '<tr style="border-bottom:1px solid var(--line-soft);cursor:pointer;'+(sel?'background:var(--primary-soft)':'')+'">'+
           '<td class="dash-mono" style="padding:10px 14px;font-size:12.5px;color:var(--primary);white-space:nowrap">'+esc(r.code)+'</td>'+
           '<td style="padding:10px 14px;color:var(--ink)">'+esc(p.productName)+'<span style="color:var(--faint);font-size:12px"> · '+esc(p.brandName)+'</span></td>'+
           '<td style="padding:10px 14px;color:var(--muted);font-size:12.5px;white-space:nowrap">'+esc(p.categoryName)+'</td>'+
@@ -1673,7 +1677,7 @@
     var left='padding:9px 14px;color:#334155',mono=left+';font-family:monospace;white-space:nowrap',right=mono+';text-align:right';
     var summary=sales?[{label:'จำนวนบิลสุทธิ',value:period.cur.salesBills.toLocaleString()+' บิล'},{label:'ยอดขายสุทธิในช่วง',value:money(period.cur.salesValue)},{label:'เฉลี่ยต่อบิลสุทธิ',value:money(period.cur.salesBills?period.cur.salesValue/period.cur.salesBills:0)}]:recv?[{label:'จำนวนใบรับ',value:docs.length.toLocaleString()+' ใบ'},{label:'รับเข้ารวม',value:period.cur.recvQty.toLocaleString()+' ชิ้น'},{label:'มูลค่ารับเข้า',value:money(period.cur.recvValue)}]:[{label:'ตัดออกรวม',value:period.cur.issueQty.toLocaleString()+' ชิ้น'},{label:'มูลค่าทุนสุทธิ',value:money(period.cur.issueValue)},{label:'รายการธุรกรรม',value:docs.length.toLocaleString()}];
     return {icon:sales?'฿':recv?'↓':'↑',iconBg:'var(--primary-soft)',iconColor:'var(--primary)',title:sales?'รายการบิลขาย (Sales Invoices)':recv?'รายการรับเข้าสต๊อก (Goods Receipts)':'รายการตัดสต๊อก (Stock Issues)',subtitle:period.periodLabel+' · เวลาไทย · '+(DASH.docSort==='amount'?'เรียงตามยอดมากไปน้อย':'เรียงรายการล่าสุดก่อน'),summary:summary,
-      heads:[['เลขที่บิล','left'],['วันที่–เวลา','left'],['ผู้ทำรายการ','left'],['มูลค่าในช่วง','right'],['สถานะ','left'],['จัดการ','left']],
+      docs:docs,heads:[['เลขที่บิล','left'],['วันที่–เวลา','left'],['ผู้ทำรายการ','left'],['มูลค่าในช่วง','right'],['สถานะ','left'],['จัดการ','left']],
       rows:docs.map(function(doc){var known=sales?doc.knownSell:doc.knownCost,action=['admin','staff'].includes(USER_ROLE)&&doc.docNo?'<button type="button" class="btn btn-ghost" data-sales-doc-action="'+esc(doc.docNo)+'" aria-label="ดูรายละเอียดบิล '+esc(syyBillLabel(doc))+'">ดูรายละเอียด</button>':'—';
         return [{t:dashBillLink(doc),s:mono},{t:syyBillDateHtml(doc),s:mono},{t:esc(doc.user||'ไม่ระบุ'),s:left},{t:known?money(amount(doc)):'—',s:right},{t:syyBillStatusHtml(doc)+(!doc.consistent?'<small>ข้อมูลไม่สอดคล้อง</small>':''),s:left},{t:action,s:left}];}),
       footNote:'แสดง '+docs.length+' ธุรกรรมในช่วงที่เลือก รวมรายการย้อนผลตามวันที่ทำจริง · มูลค่าบิลเต็มและบิลที่เกี่ยวข้องเปิดดูในรายละเอียด'};
@@ -1732,6 +1736,7 @@
       {label:'ประเภทอะไหล่', value:p.partType||'—'},
       {label:'ผู้จัดจำหน่าย', value:p.vendorName||'—', wide:true},
       {label:'โซนจัดเก็บ', value:'📦 '+(p.zoneName||'—'), mono:true},
+      {label:'รุ่นรถที่ใช้ได้', value:p.carModel||'ยังไม่ได้ระบุ',wide:true},
       {label:'วันไม่เคลื่อนไหว', value:idleText}
     ];
     var use=[];
@@ -1761,7 +1766,7 @@
           '</div>'+
           '<div style="padding:8px 18px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><label>เรียงตาม <select aria-label="เรียงรายการบิล" onchange="dashChangeDocSort(this.value)"><option value="time" '+(DASH.docSort!=="amount"?"selected":"")+'>ล่าสุดก่อน</option><option value="amount" '+(DASH.docSort==="amount"?"selected":"")+'>ยอดมากไปน้อย</option></select></label><button type="button" class="btn btn-ghost" onclick="dashChangeDocPage(-1)" '+(DASH.docPage<=1?'disabled':'')+'>ก่อนหน้า</button><span>หน้า '+DASH.docPage+' / '+docPages+'</span><button type="button" class="btn btn-ghost" onclick="dashChangeDocPage(1)" '+(DASH.docPage>=docPages?'disabled':'')+'>ถัดไป</button></div><div class="dash-drawer-body"><table style="width:100%;font-size:12.5px"><thead><tr style="background:#fff;position:sticky;top:0">'+
             dl.heads.map(function(h){ return '<th style="text-align:'+h[1]+';padding:9px 14px;font-weight:500;font-size:11.5px;color:var(--faint);border-bottom:1px solid var(--line);background:#fff;white-space:nowrap">'+esc(h[0])+'</th>'; }).join('')+
-          '</tr></thead><tbody>'+
+          '</tr></thead><tbody id="dashDocsGrid">'+
             (docRows.length? docRows.map(function(row){ return '<tr style="border-bottom:1px solid var(--line-soft)">'+row.map(function(c){ return '<td style="'+c.s+'">'+c.t+'</td>'; }).join('')+'</tr>'; }).join('')
               : '<tr><td colspan="'+dl.heads.length+'"><div class="empty-state"><div class="ic">📭</div><div class="ti">ไม่มีรายการในช่วงนี้</div></div></td></tr>')+
           '</tbody></table></div>'+
@@ -1795,12 +1800,12 @@
                     '<text x="'+k.cx+'" y="106" text-anchor="middle" font-size="9" fill="#94a3b8" font-family="Noto Sans Thai, Inter, system-ui, sans-serif">'+k.m+'</text></g>'; }).join('')+
                 '</svg></div></div>'+
               '<div><div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:9px"><div style="font-size:11px;font-weight:600;color:var(--faint);letter-spacing:.6px">ประวัติเข้า–ออกล่าสุด (Stock Movements)</div><div style="font-size:11.5px;color:var(--faint)">'+d.moves.length+' รายการ</div></div>'+
-                '<div style="border:1px solid var(--line);border-radius:10px;overflow:hidden"><table style="width:100%;font-size:12px"><thead><tr style="background:var(--bg)">'+
+                '<div style="border:1px solid var(--line);border-radius:10px;overflow:auto"><table style="width:100%;font-size:12px"><thead><tr style="background:var(--bg)">'+
                   '<th style="text-align:left;padding:7px 10px;font-weight:500;font-size:11px;color:var(--faint);border-bottom:1px solid var(--line)">วันที่</th>'+
                   '<th style="text-align:left;padding:7px 10px;font-weight:500;font-size:11px;color:var(--faint);border-bottom:1px solid var(--line)">เอกสาร</th>'+
                   '<th style="text-align:center;padding:7px 10px;font-weight:500;font-size:11px;color:var(--faint);border-bottom:1px solid var(--line)">ประเภท</th>'+
                   '<th style="text-align:right;padding:7px 10px;font-weight:500;font-size:11px;color:var(--faint);border-bottom:1px solid var(--line)">จำนวน</th>'+
-                  '<th style="text-align:right;padding:7px 10px;font-weight:500;font-size:11px;color:var(--faint);border-bottom:1px solid var(--line)">คงเหลือ</th></tr></thead><tbody>'+
+                  '<th style="text-align:right;padding:7px 10px;font-weight:500;font-size:11px;color:var(--faint);border-bottom:1px solid var(--line)">คงเหลือ</th></tr></thead><tbody id="dashMovesGrid">'+
                   (d.moves.length? d.moves.map(function(mv){ var isIn=mv.type==='IN'; return '<tr style="border-bottom:1px solid var(--line-soft)">'+
                     '<td class="dash-mono" style="padding:7px 10px;font-size:11.5px;color:var(--muted);white-space:nowrap">'+syyBillDateHtml(mv)+'</td>'+
                     '<td class="dash-mono" style="padding:7px 10px;font-size:11.5px;color:var(--primary);white-space:nowrap">'+esc(mv.billNo||mv.docNo)+'</td>'+
@@ -1818,6 +1823,23 @@
       }
     }
     document.getElementById('dashDrawerRoot').innerHTML=html;
+    const docsBody=document.getElementById('dashDocsGrid'),movesBody=document.getElementById('dashMovesGrid');
+    const billFields=[{col:'billNo',label:'เลขบิล',value:syyBillLabel},
+      {col:'timestamp',label:'วันที่–เวลา',value:syyGridBillDate}];
+    const open=['admin','staff'].includes(USER_ROLE)?r=>dashOpenBill(r.docNo):null;
+    if(docsBody){
+      const sales=DASH.docType==='sales';
+      syyListGrid(docsBody,{key:'bills-'+DASH.docType,all:dl.docs,filtered:dl.docs,
+        page:dl.docs.slice((DASH.docPage-1)*50,DASH.docPage*50),open,
+        columns:billFields.concat([{col:'user',label:'ผู้ทำรายการ'},
+          {col:'amount',label:'มูลค่าในช่วง',type:'number',value:r=>sales?(r.knownSell?r.amtSell:null):(r.knownCost?r.amtCost:null)},
+          {col:'status',label:'สถานะ',value:syyBillStatus}])});
+    }
+    if(movesBody)syyListGrid(movesBody,{key:'recentProductMovements',scope:'ทั้งหมดในประวัติล่าสุด',
+      all:d.moves,filtered:d.moves,page:d.moves,open,columns:[billFields[1],billFields[0],
+        {col:'type',label:'ประเภท',value:r=>r.type==='IN'?'เข้า':'ออก'},
+        {col:'qty',label:'จำนวน',type:'number'},{col:'stockAfter',label:'คงเหลือ',type:'number'}]});
+
   }
 
   document.addEventListener('keydown', function(e){
@@ -1923,18 +1945,24 @@
   }
 
   /* ═══ Export ═══ */
+  // Keep the original full stock report available alongside visible columns.
+  function dashReportFields(){
+    const columns=[
+      ['รหัสสินค้า','productCode'],['ชื่อสินค้า','productName'],['ประเภท','partType'],['รหัสผู้ผลิต (P/N)','partNumber'],
+      ['แบรนด์','brandName'],['หมวดหมู่','categoryName'],['ที่เก็บ','zoneName'],['รุ่นรถ','carModel'],
+      ['ราคาทุน','costPrice'],['ราคาขาย','sellingPrice'],['สต็อก','currentStock'],['สต็อกขั้นต่ำ','minStock']
+    ].map(([label,col])=>({label,col,value:r=>r.p[col],type:['costPrice','sellingPrice','currentStock','minStock'].includes(col)?'number':'text'}));
+    return columns.concat([
+      {col:'rate',label:'เฉลี่ยเบิก/ขายต่อเดือน',type:'number',value:r=>Number(num(r.rate).toFixed(1))},
+      {col:'value',label:'มูลค่า',type:'number'},{col:'idle',label:'ไม่ขยับ (วัน)',type:'number'},{col:'tag',label:'สถานะ'}
+    ]);
+  }
   function exportToExcel(){
     if(typeof XLSX==='undefined'){syyLoadLibrary('xlsx').then(exportToExcel).catch(function(e){toast(e.message,'err');});return;}
     var list=DASH._sortedRows||[];
     if(!list.length){ toast('ไม่มีข้อมูลสำหรับ Export','warn'); return; }
-    var rows=list.map(function(r,i){
-      var p=r.p;
-      return { 'ลำดับ':i+1,'รหัสสินค้า':p.productCode,'ชื่อสินค้า':p.productName,'ประเภท':p.partType||'',
-        'รหัสผู้ผลิต (P/N)':p.partNumber||'','แบรนด์':p.brandName,'หมวดหมู่':p.categoryName,'ที่เก็บ':p.zoneName,
-        'รุ่นรถ':p.carModel||'','ราคาทุน':num(p.costPrice),'ราคาขาย':num(p.sellingPrice),
-        'สต็อก':num(p.currentStock),'สต็อกขั้นต่ำ':num(p.minStock),
-        'เฉลี่ยเบิก/ขายต่อเดือน':r.rate?Number(r.rate.toFixed(1)):0,'ไม่ขยับ (วัน)':r.idle===null?'':r.idle,'สถานะ':r.tag };
-    });
+    const fields=dashReportFields();
+    const rows=list.map((r,i)=>Object.fromEntries([['ลำดับ',i+1],...fields.map(c=>[c.label,syyGridValue(r,c)])]));
     var wb=XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows),'Stock');
     XLSX.writeFile(wb,'Stock_Report_'+new Date().toISOString().slice(0,10)+'.xlsx');
@@ -2008,6 +2036,7 @@
     var f=document.getElementById('logFilter').value;
     var rows=f?logCache.filter(function(r){return r.action===f;}):logCache;
     var tb=document.getElementById('logBody');
+    syyLogGrid(tb,logCache,rows,LOG_LABEL);
     if(!rows.length){ tb.innerHTML=emptyStateHtml(6,{title:'ไม่พบข้อมูล'}); return; }
     tb.innerHTML=rows.map(function(r){
       return '<tr><td style="white-space:nowrap;font-size:12px">'+esc(thDate(r.timestamp,true))+'</td>'+

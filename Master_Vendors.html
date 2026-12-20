@@ -272,7 +272,9 @@
     var tbody=document.getElementById('tbodyMain');
     if(!masterDisplayPager)masterDisplayPager=syyDisplayPager({body:tbody,key:TABLE_KEY,defaultSize:25,render:renderRows});
     syyDelegateActions(tbody,{edit:openEditModal,remove:confirmDelete});
+    var matchingRows=rows;
     rows=masterDisplayPager.window(rows,JSON.stringify([q,XLF.snapshot(TABLE_KEY)]));
+    syyMasterGrid(tbody,TABLE_KEY,COLS,cache,matchingRows,rows);
     if(!rows.length){
       tbody.innerHTML = cache.length
         ? emptyStateHtml(10,{ title:'ไม่พบรายการที่ตรงกับที่ค้นหา', sub:'ลองลดคำค้นหรือล้างตัวกรอง',
@@ -293,7 +295,7 @@
         : '<span class="badge badge-warn">⚠️ ยังไม่มีเลขผู้เสียภาษี</span>';
       return '<tr data-row-key="'+esc(it.id)+'">'+
         '<td class="text-center"><span class="rownum">'+(masterDisplayPager.offset()+i+1)+'</span></td>'+
-        '<td><span class="chip-code">'+esc(it.id)+'</span></td>'+
+        '<td><button class="chip-code" type="button" title="ดูรายละเอียด" data-grid-view>'+esc(it.id)+'</button></td>'+
         '<td style="font-weight:600;color:var(--ink)">'+esc(it.Vendor_name)+'</td>'+
         '<td>'+esc(it.Contact_name||'—')+'</td>'+
         '<td>'+phoneTxt+'</td>'+

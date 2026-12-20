@@ -921,18 +921,25 @@ function renderRows() {
 
   var tbody = document.getElementById('taxBody');
   var rowHtml='';
+  const matches=rows;
+  rows=documentPager?documentPager.window(rows,JSON.stringify(XLF.snapshot?XLF.snapshot('tax'):{})):rows;
+  syyListGrid(tbody,{key:'invoices',start:1,all:invoicesCache,filtered:matches,page:rows,
+    pager:documentPager,scope:'ทั้งหมดในช่วงที่เลือก',open:r=>openViewModal(r.id),columns:[
+      {col:'invoiceNo',label:'เลขที่ใบกำกับภาษี'},{col:'invoiceDate',type:'date',label:'วันที่'},
+      {col:'buyerName',label:'ผู้ซื้อ'},{col:'buyerTaxId',label:'เลขผู้เสียภาษี'},
+      {col:'subtotal',label:'ยอดก่อนภาษี',type:'number'},{col:'vatAmount',label:'VAT',type:'number'},
+      {col:'grandTotal',label:'ยอดรวมสุทธิ',type:'number'}]});
   if (!rows.length) {
     tbody.innerHTML = '<tr class="empty-row"><td colspan="9">📭 ' + (documentPager&&documentPager.hasMore()?'ยังไม่พบในหน้าที่โหลด (ยังมีหน้าถัดไป)':invoicesCache.length||documentPager&&documentPager.filtered() ? 'ไม่พบรายการที่ตรงกับตัวกรอง' : 'ยังไม่มีใบกำกับภาษีในช่วงที่เลือก') + '</td></tr>';
     return;
   }
 
-  rows=documentPager?documentPager.window(rows,JSON.stringify(XLF.snapshot?XLF.snapshot('tax'):{})):rows;
   rows.forEach(function(item, i) {
     var tr = document.createElement('tr');
     tr.innerHTML =
       '<td style="text-align:center; color:#94a3b8;">' + (i + 1+(documentPager?documentPager.offset():0)) + '</td>' +
       '<td><span class="chip-code">' + esc(item.invoiceNo) + '</span></td>' +
-      '<td>' + esc(item.invoiceDate) + '</td>' +
+      '<td>' + esc(thDate(item.invoiceDate)) + '</td>' +
       '<td style="font-weight:600;">' + esc(item.buyerName || '—') + '</td>' +
       '<td>' + (item.buyerTaxId ? '<span style="font-family:monospace; font-size:12px;">' + esc(item.buyerTaxId) + '</span>' : '<span class="cell-empty">—</span>') + '</td>' +
       '<td class="amount-cell">' + fmtMoney(item.subtotal) + '</td>' +
@@ -1626,6 +1633,18 @@ function renderTopItems(yearItems) {
    ══════════════════════════════════════════════════════════════ */
 
 // ★ ฟังก์ชันกลาง — วาดตารางรายการใบกำกับภาษีลงใน drillModal ให้ทุกจุด drill เรียกใช้ร่วมกัน
+function taxDrillGrid(body,rows,buyers,year){
+  // Buyer and invoice drilldowns reuse a container but have distinct schemas.
+  const columns=buyers?[{col:'name',label:'ผู้ซื้อ'},{col:'count',type:'number',label:'จำนวนใบ'},
+    {col:'amount',type:'number',label:'ยอดรวมสุทธิ'}]:[
+    {col:'invoiceNo',label:'เลขที่ใบกำกับภาษี'},{col:'invoiceDate',type:'date',label:'วันที่'},
+    {col:'buyerName',label:'ผู้ซื้อ'},{col:'grandTotal',type:'number',label:'ยอดรวมสุทธิ'}];
+  const table=body.closest('table');
+  table.querySelector('colgroup').replaceChildren();
+  table.querySelector('thead').innerHTML='<tr><th>#</th>'+columns.map(c=>'<th>'+c.label+'</th>').join('')+'<th>ดู</th></tr>';
+  syyListGrid(body,{key:buyers?'buyers':'invoiceReport',columns,start:1,all:rows,filtered:rows,page:rows,
+    scope:'ทั้งหมดในรายงาน',open:r=>buyers?drillCustomerInvoices(year,r.name):openViewModal(r.id)});
+}
 function renderDrillList(title, summaryHtml, list) {
   document.getElementById('drillModalTitle').innerText = title;
   document.getElementById('drillSummary').innerHTML = summaryHtml;
@@ -1649,7 +1668,7 @@ function renderDrillList(title, summaryHtml, list) {
   }
 
   var totalAmt = sorted.reduce(function(s, it) { return s + (it.grandTotal || 0); }, 0);
-  syyDelegateActions(tbody,{invoice:openViewModal});
+  taxDrillGrid(tbody,sorted,false);syyDelegateActions(tbody,{invoice:openViewModal});
   document.getElementById('drillFooterInfo').innerText = sorted.length + ' รายการ • รวม ' + fmtMoney(totalAmt) + ' บาท';
   openModal('drillModal');
 }
@@ -1692,7 +1711,7 @@ function drillCustomerList(yearBE) {
     tbody.innerHTML = sorted.map(function(row, i) {
       return '<tr>' +
         '<td style="text-align:center; color:#94a3b8;">' + (i + 1) + '</td>' +
-        '<td colspan="2" style="font-weight:600;"><button type="button" class="syy-analytics-link" data-syy-action="buyer" data-syy-id="'+esc(row.name)+'">' + esc(row.name) + '</button></td>' +
+        '<td style="font-weight:600;"><button type="button" class="syy-analytics-link" data-syy-action="buyer" data-syy-id="'+esc(row.name)+'">' + esc(row.name) + '</button></td>' +
         '<td>' + row.count + ' ใบ</td>' +
         '<td style="text-align:right; font-family:monospace;">' + fmtMoney(row.amount) + '</td>' +
         '<td style="text-align:center; color:#94a3b8;">›</td>' +
@@ -1700,7 +1719,7 @@ function drillCustomerList(yearBE) {
     }).join('');
   }
   document.getElementById('drillFooterInfo').innerText = sorted.length + ' ราย • รวม ' + fmtMoney(yearItems.reduce(function(s, it) { return s + (it.grandTotal || 0); }, 0)) + ' บาท';
-  syyDelegateActions(tbody,{buyer:function(name){drillCustomerInvoices(yearBE,name);}});
+  taxDrillGrid(tbody,sorted,true,yearBE);syyDelegateActions(tbody,{buyer:function(name){drillCustomerInvoices(yearBE,name);}});
   openModal('drillModal');
 }
 

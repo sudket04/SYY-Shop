@@ -273,7 +273,9 @@
     var tbody=document.getElementById('tbodyMain');
     if(!masterDisplayPager)masterDisplayPager=syyDisplayPager({body:tbody,key:TABLE_KEY,defaultSize:25,render:renderRows});
     syyDelegateActions(tbody,{edit:openEditModal,remove:confirmDelete});
+    var matchingRows=rows;
     rows=masterDisplayPager.window(rows,JSON.stringify([q,XLF.snapshot(TABLE_KEY)]));
+    syyMasterGrid(tbody,TABLE_KEY,COLS,cache,matchingRows,rows);
     if(!rows.length){
       tbody.innerHTML = cache.length
         ? emptyStateHtml(9,{ title:'ไม่พบรายการที่ตรงกับที่ค้นหา', sub:'ลองลดคำค้นหรือล้างตัวกรอง',
@@ -294,7 +296,7 @@
       var typeTxt = it.Customer_Type ? '<span class="badge badge-info">'+esc(it.Customer_Type)+'</span>' : '<span class="cell-empty">—</span>';
       return '<tr data-row-key="'+esc(it.id)+'">'+
         '<td class="text-center"><span class="rownum">'+(masterDisplayPager.offset()+i+1)+'</span></td>'+
-        '<td><span class="chip-code">'+esc(it.id)+'</span></td>'+
+        '<td><button class="chip-code" type="button" title="ดูรายละเอียด" data-grid-view>'+esc(it.id)+'</button></td>'+
         '<td style="font-weight:600;color:var(--ink)">'+esc(it.Customer_Name)+'</td>'+
         '<td>'+typeTxt+'</td>'+
         '<td>'+phoneTxt+'</td>'+

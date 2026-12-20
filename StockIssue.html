@@ -1206,9 +1206,10 @@
   }
 
   var movementBillCompleteness=Object.create(null),mvViewPage=1,mvViewSignature='';
-  function movementBillRows(rows,completeness){
+  function movementBillRows(rows,completeness,ignoreFilters){
     var query=movementQuery();
     return syyGroupBillRows(rows||movements,completeness||movementBillCompleteness).filter(function(group){
+      if(ignoreFilters)return true;
       if(postingFilter!=='all' && (postingFilter==='past')!==!!group.businessDate)return false;
       return (mvFilter==='all'||group.type===mvFilter)&&(!query||group.rows.some(function(row){
         return [row.billNo,row.docNo,row.productName,row.productCode,row.reason,row.user,row.note,thDate(row.businessDate||row.timestamp),row.backdateReason].map(function(v){return String(v||'').toLowerCase();}).join(' | ').includes(query);
@@ -1267,6 +1268,11 @@
     next.textContent=hasCachedPage||mvPage.complete?'หน้าถัดไป':'โหลดหน้าถัดไป';
     next.disabled=mvPage.busy||(!hasCachedPage&&mvPage.complete);
     var visible=groups.slice((mvViewPage-1)*mvViewSize,mvViewPage*mvViewSize),tbody=document.getElementById('mvBody');
+    syyListGrid(tbody,{key:'movements',columns:movementColumns.map(c=>c.col==='dateKey'?
+      {col:c.col,label:c.label,value:syyGridBillDate}:c),
+      all:mvFilter==='all'&&postingFilter==='all'&&!movementQuery()?base:movementBillRows(null,null,true),
+      filtered:groups,page:visible,scope:'ทั้งหมดในช่วงประวัติของระบบ',open:r=>openMovementDetail(r.id,''),
+      pager:{hasMore:()=>!mvPage.complete,busy:()=>mvPage.busy,next:()=>loadMovementPage(true)}});
     if(!visible.length){
       tbody.innerHTML=emptyStateHtml(6,{
         title:mvPage.error?'โหลดประวัติยังไม่ครบ':mvPage.complete?'ไม่พบรายการที่ตรงกับตัวกรอง':'ยังไม่พบในข้อมูลที่โหลด',

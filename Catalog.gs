@@ -63,7 +63,7 @@ function productCatalogSpec_(options){
 }
 function filterProductCatalog_(rows,spec,except){
   var sets=Object.create(null);Object.keys(spec.filters).forEach(function(k){if(k!==except)sets[k]=new Set(spec.filters[k]);});
-  var searchable=['productName','productCode','partNumber','barcode','brandName','categoryName','carModel'];
+  var searchable=['productName','productCode','partNumber','barcode','brandName','categoryName','carModel','zoneName','zoneId'];
   var result=rows.filter(function(row){
     if(spec.search){
       var match=spec.searchMode ? row[spec.searchMode==='sku'?'productCode':'barcode']===spec.search :
@@ -83,6 +83,15 @@ function productListScopes_(spec){return PRODUCT_CATALOG_SCOPES.concat(spec.incl
 function catalogGetProductCatalogPage_(options){
   options=options||{};var spec=productCatalogSpec_(options),size=options.pageSize==null?50:Number(options.pageSize),page=options.page==null?1:Number(options.page);
   if(!Number.isInteger(size)||size<1||size>200||!Number.isInteger(page)||page<1||page>100000)throw new Error('ขนาดหน้าสินค้าไม่ถูกต้อง');
+  // This best-effort request races a normal full read. If the full result is
+  // already on its way, skip the extra query (even when delivery is slow).
+  if(options.previewOnly===true&&options.cursorMode===true&&!options.cursor&&page===1){
+    try{
+      var manifest=JSON.parse(CacheService.getScriptCache().get(readCacheKey_('product-catalog-v2'))||'null');
+      if(manifest&&manifest.expiresAt>Date.now()&&manifest.version===readCacheVersion_(PRODUCT_CATALOG_SCOPES))
+        return {previewSkipped:true};
+    }catch(ignored){}
+  }
   // Opt-in wire format for new clients. Complex substring/XLFilter queries keep
   // their complete-dataset semantics; ordinary browsing never scans the catalog.
   if(options.cursorMode===true&&(!spec.search||spec.searchMode)&&!Object.keys(spec.filters).length&&(!spec.sortCol||spec.sortCol==='productCode'))return getProductBrowsePage_(options,spec,size,page);
@@ -161,7 +170,7 @@ function getProductBrowsePage_(options,spec,size,page){
     if(!validIsoTimestamp_(readTime))throw new Error('ไม่พบ snapshot ของหน้าสินค้า กรุณาลองใหม่');
     var more=docs.length>size;docs=docs.slice(0,size);
     var refs={Master_Brands:[],Master_Categories:[],Master_Vendors:[],Master_Zones:[],Master_Cars:[]};
-    docs.forEach(function(d){var f=d.fields;[['Master_Brands','Brand_ID'],['Master_Categories','Category_ID'],['Master_Vendors','Default_Vendor_ID'],['Master_Zones','Zone_ID']].forEach(function(pair){var id=parseFirestoreValue_(f[pair[1]]);if(id&&id!=='PENDING')refs[pair[0]].push(id);});var cars=parseFirestoreValue_(f.Car_IDs);if(!cars||!cars.length)cars=[parseFirestoreValue_(f.Car_ID)];if(!Array.isArray(cars))cars=[cars];refs.Master_Cars=refs.Master_Cars.concat(cars.filter(Boolean));});
+    docs.forEach(function(d){var f=d.fields;[['Master_Brands','Brand_ID'],['Master_Categories','Category_ID'],['Master_Vendors','Default_Vendor_ID'],['Master_Zones','Zone_ID']].forEach(function(pair){var id=parseFirestoreValue_(f[pair[1]]);if(id&&id!=='PENDING')refs[pair[0]].push(id);});refs.Master_Cars=refs.Master_Cars.concat(productCarIds_(f));});
     var masters=readProductReferenceDocs_(refs,true),rows=mapProductPageDocs_(docs,masters),images=spec.includeImages?getProductImageBatch_(docs.map(function(d){return d.id;})):{};
     rows.forEach(function(row){Object.assign(row,images[row.id]);row.imageDataLoaded=spec.includeImages;});
     if(productListScopes_(spec).map(collectionGeneration_).join('|')!==version)productBrowseRestart_();
@@ -176,9 +185,16 @@ function getProductBrowsePage_(options,spec,size,page){
 }
 function productBrowseRestart_(){var error=new Error('ข้อมูลเปลี่ยนแปลงระหว่างโหลดหรือตัวแบ่งหน้าไม่ถูกต้อง กรุณาลองอีกครั้ง');error.restartPage=true;throw error;}
 function validIsoTimestamp_(value){return typeof value==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(value)&&Number.isFinite(Date.parse(value));}
+// Older imports store several car IDs in one string. Keep native array IDs intact.
+function productCarIds_(fields){
+  var ids=parseFirestoreValue_(fields.Car_IDs);
+  if(!ids||!ids.length)ids=parseFirestoreValue_(fields.Car_ID);
+  return Array.from(new Set((Array.isArray(ids)?ids:String(ids||'').split(','))
+    .map(function(id){return String(id||'').trim();}).filter(Boolean)));
+}
 function mapProductPageDocs_(docs,masters,imageMap){
   var brands=buildMapFromDocs_(masters.Master_Brands,'Brand_Name'),categories=buildMapFromDocs_(masters.Master_Categories,'Category_Name'),vendors=buildMapFromDocs_(masters.Master_Vendors,'Vendor_name'),zones=buildZoneMapFromDocs_(masters.Master_Zones),cars=buildCarMapFromDocs_(masters.Master_Cars);
-  return docs.map(function(doc){var f=doc.fields,brand=parseFirestoreValue_(f.Brand_ID)||'',category=parseFirestoreValue_(f.Category_ID)||'',vendor=parseFirestoreValue_(f.Default_Vendor_ID)||'',zone=parseFirestoreValue_(f.Zone_ID)||'',carIds=parseFirestoreValue_(f.Car_IDs);if(!carIds||!carIds.length)carIds=[parseFirestoreValue_(f.Car_ID)].filter(Boolean);if(!Array.isArray(carIds))carIds=[carIds];
+  return docs.map(function(doc){var f=doc.fields,brand=parseFirestoreValue_(f.Brand_ID)||'',category=parseFirestoreValue_(f.Category_ID)||'',vendor=parseFirestoreValue_(f.Default_Vendor_ID)||'',zone=parseFirestoreValue_(f.Zone_ID)||'',carIds=productCarIds_(f);
     var row={id:doc.id,productCode:doc.id,productName:parseFirestoreValue_(f.Product_Name)||'',partType:parseFirestoreValue_(f.Part_Type)||'',partNumber:String(parseFirestoreValue_(f.Part_Number)||''),barcode:String(parseFirestoreValue_(f.Barcode)||'').trim(),barcodeGenerated:productBarcodeGenerated_(f),brandId:brand,brandName:brands[brand]||brand,categoryId:category,categoryName:categories[category]||category,vendorId:vendor,vendorName:vendors[vendor]||vendor,zoneId:zone,zoneName:zone==='PENDING'?'รอดำเนินการ':zones[zone]||zone,carIds:carIds,carModel:carIds.map(function(id){return cars[id]||id;}).filter(Boolean).join(', '),costPrice:parseFloat(parseFirestoreValue_(f.Cost_Price))||0,sellingPrice:parseFloat(parseFirestoreValue_(f.Selling_Price))||0,currentStock:parseFloat(parseFirestoreValue_(f.Current_Stock))||0,minStock:parseFloat(parseFirestoreValue_(f.Min_Stock))||0,status:parseFirestoreValue_(f.Status)||'Active'};
     var image=imageMap&&imageMap[doc.id]||{};if(typeof image==='string')image={primary:image,urls:image?[image]:[],primaryIndex:0};
     var urls=Array.isArray(image.urls)?image.urls.slice(0,3):[],primary=parseInt(image.primaryIndex,10)||0;
@@ -241,14 +257,7 @@ function catalogGetProductById_(productCode) {
       var vendorId = parseFirestoreValue_(f.Default_Vendor_ID) || "";
       var zoneId   = parseFirestoreValue_(f.Zone_ID)           || "";
 
-      var carIds = parseFirestoreValue_(f.Car_IDs);
-      if (!carIds || (Array.isArray(carIds) && carIds.length === 0)) {
-        var legacyCarId = parseFirestoreValue_(f.Car_ID);
-        carIds = legacyCarId ? [legacyCarId] : [];
-      } else if (!Array.isArray(carIds)) {
-        carIds = [carIds];
-      }
-
+      var carIds = productCarIds_(f);
       var masters   = readProductReferenceDocs_({Master_Brands:[brandId],Master_Categories:[catId],Master_Vendors:[vendorId],Master_Zones:zoneId==='PENDING'?[]:[zoneId],Master_Cars:carIds});
       var brandMap  = buildMapFromDocs_(masters["Master_Brands"],     "Brand_Name");
       var catMap    = buildMapFromDocs_(masters["Master_Categories"], "Category_Name");

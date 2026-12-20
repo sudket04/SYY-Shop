@@ -817,22 +817,20 @@ function zoneDisplayLabel_(f, id) {
   var label = area;
   if (build || floor) label += " — " + [build, floor].filter(Boolean).join(" ");
   if (rack) label += " (Rack " + rack + (level ? " · ระดับ " + level : "") + ")";
+  else if (level) label += " · ระดับ " + level;
   return label;
 }
 
+function carDisplayLabel_(f,id){
+  var brand=parseFirestoreValue_(f.Brand),model=parseFirestoreValue_(f.Model);
+  var year=parseFirestoreValue_(f.Year),type=parseFirestoreValue_(f.Type_Car);
+  var code=parseFirestoreValue_(f.Model_Code);
+  var label=[brand,model].filter(Boolean).join(' ')||id;
+  return label+(year?' ('+year+')':'')+(type?' — '+type:'')+(code?' ['+code+']':'');
+}
 function buildCarMapFromDocs_(docs) {
   var map = {};
-  (docs || []).forEach(function(doc) {
-    var f     = doc.fields || {};
-    var brand = parseFirestoreValue_(f.Brand)    || "";
-    var model = parseFirestoreValue_(f.Model)    || "";
-    var year  = parseFirestoreValue_(f.Year)     || "";
-    var type  = parseFirestoreValue_(f.Type_Car) || "";
-    var label = [brand, model].filter(Boolean).join(" ");
-    if (year) label += " (" + year + ")";
-    if (type) label += " — " + type;
-    map[doc.id] = label || doc.id;
-  });
+  (docs||[]).forEach(function(doc){map[doc.id]=carDisplayLabel_(doc.fields||{},doc.id);});
   return map;
 }
 
@@ -879,16 +877,7 @@ function getAllMasterDropdowns_(preloadedMasters) {
   }
 
   function buildCars() {
-    return buildSimpleList("Master_Cars", function(f, id) {
-      var brand = parseFirestoreValue_(f.Brand)    || "";
-      var model = parseFirestoreValue_(f.Model)    || "";
-      var year  = parseFirestoreValue_(f.Year)     || "";
-      var type  = parseFirestoreValue_(f.Type_Car) || "";
-      var parts = [brand, model].filter(Boolean).join(" ");
-      if (year) parts += " (" + year + ")";
-      if (type) parts += " — " + type;
-      return parts || id;
-    });
+    return buildSimpleList("Master_Cars", carDisplayLabel_);
   }
 
   function buildSimpleList(collectionName, labelFn) {
@@ -6085,7 +6074,7 @@ function readProductReferenceDocs_(references,projected){
  Object.keys(references).forEach(function(collection){result[collection]=cached[collection]||[];});return result;
 }
 function readProductReferenceDocsUncached_(references,projected){
- var result={},requests=[],groups=[],fields={Master_Brands:['Brand_Name'],Master_Categories:['Category_Name'],Master_Vendors:['Vendor_name'],Master_Zones:['Area','Build','Floor','Rack_no','Rack_Level'],Master_Cars:['Brand','Model','Year','Type_Car']};
+ var result={},requests=[],groups=[],fields={Master_Brands:['Brand_Name'],Master_Categories:['Category_Name'],Master_Vendors:['Vendor_name'],Master_Zones:['Area','Build','Floor','Rack_no','Rack_Level'],Master_Cars:['Brand','Model','Year','Type_Car','Model_Code']};
  Object.keys(references).forEach(function(collection){
    if(!Object.prototype.hasOwnProperty.call(fields,collection))throw new Error('ชุดข้อมูลอ้างอิงไม่ถูกต้อง');
    var ids=Array.from(new Set(references[collection].filter(Boolean)));if(ids.length>2000||ids.some(function(id){return typeof id!=='string'||!validDocumentId_(id);}))throw new Error('ข้อมูลอ้างอิงสินค้าไม่ถูกต้อง');

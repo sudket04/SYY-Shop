@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="th">
 <head>
+<meta name="syy-owner" content="<?= typeof username === 'string' ? username : '' ?>">
+<meta name="syy-role" content="<?= typeof userRole === 'string' ? userRole : '' ?>">
 <meta name="syy-frame-channel" content="<?= typeof frameChannel === 'string' ? frameChannel : '' ?>">
 <meta name="syy-parent-origin" content="<?= typeof frameParentOrigin === 'string' ? frameParentOrigin : '' ?>">
 <?!= include_('UiBootstrap'); ?>
@@ -619,6 +621,7 @@ function renderLogTable() {
   var rows = filter ? activityLogCache.filter(function(r) { return r.action === filter; }) : activityLogCache;
 
   var tbody = document.getElementById('logTableBody');
+  syyLogGrid(tbody,activityLogCache,rows,ACTION_LABEL);
   if (!rows.length) {
     tbody.innerHTML = '<tr class="empty-row"><td colspan="6">📭 ไม่พบข้อมูล</td></tr>';
     return;
