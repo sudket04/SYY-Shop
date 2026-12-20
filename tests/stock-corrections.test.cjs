@@ -3,6 +3,29 @@ const {setup,plain}=require('./support/services.cjs');
 function fixture(){const s=setup();s.seed();s.c.validatedGatewaySession_={session:{role:'admin',username:'admin'},token:'test'};const sale=s.c.issueStock_({requestId:'original-sale-0001',reason:'ขายหน้าร้าน',items:[{productCode:'P1',qty:5}]},'admin');assert.equal(sale.success,true,sale.message);return {...s,sale};}
 function draft(s,patch={}){return {requestId:'correction-request-0001',docNo:s.sale.docNo,revision:0,action:'replace',correctionReason:'แก้ไขจำนวนที่บันทึกผิด',reason:'ขายหน้าร้าน',refNo:patch.action==='amend'?'REF':'',note:patch.action==='amend'?'corrected':'',items:[{productCode:'P1',qty:3,unitPrice:200}],...patch};}
 function preview(s,d){const p=s.c.getStockIssueCorrectionPreview_(d,'admin');return {...d,previewToken:p.previewToken};}
+test('backdated replacement and cancellation keep the business day, balance current stock and respect closed periods',()=>{
+ const s=setup();s.seed();
+ s.c.validatedGatewaySession_={session:{role:'admin',username:'admin'}};
+ const day=s.c.addCalendarDays_(s.c.businessDate_(),-10),prefix='SI-'+day.replaceAll('-','')+'-';
+ s.sale=s.c.issueStock_({requestId:'late-issue-0001',businessDate:day,backdateReason:'ระบบขัดข้อง',reason:'ขายหน้าร้าน',items:[{productCode:'P1',qty:5}]},'admin');
+ assert.equal(s.sale.billNo,prefix+'0001');
+ const change=preview(s,draft(s));
+ s.props.STOCK_CLOSED_THROUGH=day;
+ assert.equal(s.c.correctStockIssue_(change,'admin').success,false);
+ assert.equal(s.commits.length,1);
+ delete s.props.STOCK_CLOSED_THROUGH;
+ const replaced=s.c.correctStockIssue_(change,'admin');
+ assert.equal(replaced.replacementBillNo,prefix+'0002',replaced.message);
+ assert.equal(s.value('Master_Products/P1','Current_Stock'),7);
+ const cancel=preview(s,draft(s,{requestId:'cancel-late-0002',action:'cancel',docNo:replaced.replacementDocNo,items:[]}));
+ const result=s.c.correctStockIssue_(cancel,'admin');
+ assert.equal(result.success,true,result.message);
+ assert.equal(s.value('Master_Products/P1','Current_Stock'),10);
+ const rows=[...s.docs].filter(([key])=>key.startsWith('Stock_Movements/')).map(([,doc])=>s.c.stockMovementDto_(doc));
+ assert.equal(rows.length,4);
+ assert.ok(rows.every(row=>row.businessDate===day&&row.backdateReason==='ระบบขัดข้อง'));
+ assert.equal(rows.reduce((sum,row)=>sum+row.qty,0),0);
+});
 test('5 to 3 correction uses current stock, atomically preserves original values and creates replacement + negative OUT',()=>{
  const s=fixture();s.put('Master_Products/P1',{Product_Name:'Part',Current_Stock:12,Cost_Price:999,Selling_Price:999,Min_Stock:2});const d=preview(s,draft(s)),before=plain(s.docs.get('Stock_Movements/'+s.sale.docNo+'-1').fields);
  const r=s.c.correctStockIssue_(d,'admin');assert.equal(r.success,true,r.message);assert.equal(s.value('Master_Products/P1','Current_Stock'),14);assert.equal(s.value('Stock_Movements/'+s.sale.docNo+'-1','Qty'),5);assert.equal(s.value('Stock_Movements/'+s.sale.docNo+'-1','Committed_At'),s.c.parseFirestoreValue_(before.Committed_At));

@@ -113,6 +113,21 @@
   .basket-head{background:var(--primary);color:#fff;padding:13px 18px;display:flex;justify-content:space-between;align-items:center;border-radius:12px 12px 0 0}
   .basket-head b{font-size:15px;font-weight:600}
   .basket-body{padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+  #issueDating{border:0;padding:0;margin:0;min-width:0}
+  .issue-modes,.issue-shortcuts{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+  .issue-modes label,.issue-shortcuts button{display:inline-flex;align-items:center;gap:6px;padding:7px 10px;cursor:pointer;border:1px solid var(--line);border-radius:8px;background:white;color:#475569;font:inherit;font-size:13px}
+  .issue-modes label:has(:checked){color:var(--primary);background:var(--primary-soft);border-color:var(--primary);font-weight:600}
+  .issue-modes label:has(#issuePast:checked),#pastFields{background:#fff7ed;border:1px solid #fdba74;color:#92400e}
+  .issue-modes input{width:16px;height:16px;margin:0;accent-color:var(--primary)}
+  #issuePast{accent-color:#b45309}
+  #issueTodayLabel{margin-left:auto;font-size:13px;color:var(--muted)}
+  #pastFields{padding:12px;border-radius:10px;margin-top:8px;font-size:13px}
+  #pastFields label{display:block;margin:8px 0 4px;font-weight:600}
+  #pastFields input{width:100%;min-width:0;box-sizing:border-box}
+  .issue-shortcuts{margin-top:6px}
+  .issue-shortcuts button:hover{border-color:#b45309;color:#92400e}
+  #btnConfirm.past:not(:disabled){background:#a33e0a}
+  #btnConfirm.past:not(:disabled):hover{background:#873309}
   .b-line{border-bottom:1px solid var(--line-soft);padding-bottom:12px}
   .b-line-top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
   .b-name{font-size:13.5px;font-weight:600;color:var(--ink)}
@@ -215,6 +230,27 @@
             <span style="font-size:12px;opacity:.85" id="basketMeta">0 รายการ</span>
           </div>
           <div class="basket-body">
+            <fieldset id="issueDating">
+              <legend class="syy-sr-only">วันที่ทำรายการ</legend>
+              <div class="issue-modes">
+                <label><input type="radio" name="issueMode" id="issueNormal" checked onchange="renderIssueDate()">ปกติ</label>
+                <label><input type="radio" name="issueMode" id="issuePast" onchange="renderIssueDate()">ตัดย้อนหลัง</label>
+                <span id="issueTodayLabel"></span>
+              </div>
+              <div id="pastFields" hidden>
+                <strong id="pastNotice" role="status"></strong>
+                <label for="issueDay">วันที่ทำรายการ *</label>
+                <input class="form-control" type="date" id="issueDay" oninput="renderIssueDate()" aria-describedby="pastNotice">
+                <div class="issue-shortcuts">
+                  <button type="button" onclick="chooseIssueDay(1)">เมื่อวาน</button>
+                  <button type="button" onclick="chooseIssueDay(2)">2 วันก่อน</button>
+                  <button type="button" onclick="chooseIssueDay(7)">7 วันก่อน</button>
+                </div>
+                <label for="pastReason">สาเหตุที่บันทึกย้อนหลัง *</label>
+                <input class="form-control" type="text" id="pastReason" list="pastReasons" maxlength="200" placeholder="เลือกหรือพิมพ์สาเหตุ">
+                <datalist id="pastReasons"><option value="ลืมบันทึกรายการ"></option><option value="ระบบขัดข้อง"></option><option value="ได้รับเอกสารล่าช้า"></option></datalist>
+              </div>
+            </fieldset>
             <div id="basketLines"><div class="empty-box" style="padding:22px 8px">ยังไม่มีรายการ — ค้นหาสินค้าแล้วกด “+ เพิ่มสินค้า”</div></div>
 
             <div class="section-label">เหตุผลและเอกสารอ้างอิง</div>
@@ -277,6 +313,11 @@
           <button type="button" class="pill active" data-mv="all" aria-pressed="true" onclick="setMvFilter('all')">ทั้งหมด</button>
           <button type="button" class="pill" data-mv="IN" aria-pressed="false" onclick="setMvFilter('IN')">รับเข้า</button>
           <button type="button" class="pill" data-mv="OUT" aria-pressed="false" onclick="setMvFilter('OUT')">ตัดออก</button>
+          <div class="issue-modes" role="group" aria-label="ช่วงเวลาที่บันทึก">
+            <label><input type="radio" name="posting" value="all" checked onchange="setPostingFilter(this.value)">ทุกแบบ</label>
+            <label><input type="radio" name="posting" value="normal" onchange="setPostingFilter(this.value)">ปกติ</label>
+            <label><input type="radio" name="posting" value="past" onchange="setPostingFilter(this.value)">ย้อนหลัง</label>
+          </div>
         </div>
         <div class="xlf-filter-summary" id="mvFilterSummary">
           <span id="mvFilterText"></span>
@@ -367,6 +408,7 @@
   var selIdx   = 0;
   var stockFilter = 'all';
   var mvFilter    = 'all';
+  var postingFilter = 'all';
   var movements   = [];
   var searchTimer = null;
   var MV_LIMIT    = 1000;   // ค่าสูงสุดที่ getStockMovements ยอมให้ดึง — เอาประวัติให้ครบที่สุดเท่าที่ทำได้
@@ -387,6 +429,7 @@
 
   syyOnReady(function(){
     initDensity();
+    restoreIssueDate({});
     restorePendingIssue();
     document.getElementById('resultList').addEventListener('scroll',onResultListScroll,{passive:true});
     loadProducts();
@@ -426,6 +469,7 @@
       }
       if(missing.length){swyWarning('บางรายการไม่พบในระบบสินค้า',esc(missing.join(', '))+' — ตะกร้าเดิมยังอยู่ กรุณาตรวจสอบก่อนนำเข้า');return;}
       if(!next.length)return;
+      restoreIssueDate({});
       basket=next;issueRetry=null;clearRememberedIssue();pendingQuoteId=d.quoteId||null;if(d.reason)document.getElementById('inpReason').value=d.reason;
       document.getElementById('inpRefNo').value=d.refNo||'';document.getElementById('inpNote').value=d.note||'';
       switchTab('issue');renderBasket();swySuccess('ดึงรายการจากใบเสนอราคาแล้ว','ตรวจสอบจำนวนและราคาก่อนยืนยัน');
@@ -841,8 +885,9 @@
 
   function clearBasket(discard) {
     if(issueBusy||issueUncertain())return;
-    if (!basket.length&&!document.getElementById('inpRefNo').value&&!document.getElementById('inpNote').value) return;
+    if (!basket.length&&!document.getElementById('inpRefNo').value&&!document.getElementById('inpNote').value&&!document.getElementById('issuePast').checked) return;
     if(!discard&&syyGuardDraft(function(){clearBasket(true);},'stockissue'))return;
+    restoreIssueDate({});
     basket = [];
     pendingQuoteId = null;
     document.getElementById('inpRefNo').value = '';
@@ -909,17 +954,50 @@
   }
 
   /* ═══ ยืนยันตัดสต๊อก ═══ */
+  function renderIssueDate(){
+    var today=businessDate(), past=document.getElementById('issuePast').checked;
+    var day=document.getElementById('issueDay'), limit=USER_ROLE==='admin'?90:7;
+    day.min=addCalendarDays(today,-limit);
+    day.max=addCalendarDays(today,-1);
+    day.required=document.getElementById('pastReason').required=past;
+    document.getElementById('pastFields').hidden=!past;
+    document.getElementById('issueTodayLabel').textContent=past?'สูงสุด '+limit+' วัน':'วันนี้ '+syyBusinessDayLabel(today);
+    var days=(Date.parse(today)-Date.parse(day.value))/86400000;
+    document.getElementById('pastNotice').textContent=days>=1&&days<=limit?
+      'ย้อนหลัง '+days+' วัน · '+syyBusinessDayLabel(day.value):'เลือกวันที่ก่อนวันนี้ไม่เกิน '+limit+' วัน';
+    var btn=document.getElementById('btnConfirm');
+    btn.classList.toggle('past',past);
+    if(!issueBusy)btn.textContent=past?'ยืนยันตัดสต๊อกย้อนหลัง (F4)':'💾 ยืนยันตัดสต๊อก (F4)';
+  }
+  function chooseIssueDay(days){
+    document.getElementById('issueDay').value=addCalendarDays(businessDate(),-days);
+    renderIssueDate();
+  }
+  function captureIssueDate(){
+    return document.getElementById('issuePast').checked ? {
+      businessDate:document.getElementById('issueDay').value,
+      backdateReason:document.getElementById('pastReason').value
+    } : {};
+  }
+  function restoreIssueDate(data){
+    document.getElementById(data.businessDate!==undefined?'issuePast':'issueNormal').checked=true;
+    document.getElementById('issueDay').value=data.businessDate||'';
+    document.getElementById('pastReason').value=data.backdateReason||'';
+    renderIssueDate();
+  }
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)renderIssueDate();});
   var issueBusy = false, issueRetry = null;
   var issueStorageKey='syy_pending_issue_<?= username ?>';
   function rememberIssue(){try{sessionStorage.setItem(issueStorageKey,JSON.stringify({request:issueRetry,basket:basket,role:USER_ROLE}));}catch(e){}}
   function clearRememberedIssue(){try{sessionStorage.removeItem(issueStorageKey);}catch(e){}}
   function issueUncertain(){return !!(issueRetry&&issueRetry.uncertain);}
-  function lockIssueInputs(locked){['inpReason','inpRefNo','inpNote'].forEach(function(id){document.getElementById(id).disabled=locked;});}
+  function lockIssueInputs(locked){['inpReason','inpRefNo','inpNote','issueDating'].forEach(function(id){document.getElementById(id).disabled=locked;});}
   function restorePendingIssue(){
     try{var raw=sessionStorage.getItem(issueStorageKey);if(!raw)return;var saved=JSON.parse(raw);
       if(!['staff','admin'].includes(USER_ROLE)||(saved.role&&saved.role!==USER_ROLE)){toast('รายการสต๊อกที่รอยืนยันผลต้องตรวจด้วยสิทธิ์เดิม กรุณาติดต่อผู้ดูแล','warn');return;}
       if(!saved.request||!saved.request.payload||!Array.isArray(saved.basket))return;
       issueRetry=saved.request;issueRetry.uncertain=true;basket=saved.basket;
+      restoreIssueDate(issueRetry.payload);
       document.getElementById('inpReason').value=issueRetry.payload.reason;document.getElementById('inpRefNo').value=issueRetry.payload.refNo;document.getElementById('inpNote').value=issueRetry.payload.note;pendingQuoteId=issueRetry.payload.quoteId;
       lockIssueInputs(true);renderBasket();toast('มีรายการที่ยังไม่ยืนยันผล กดยืนยันเพื่อตรวจสอบรายการเดิม','warn');
     }catch(e){clearRememberedIssue();}
@@ -939,6 +1017,16 @@
       })
     };
 
+    if(!issueUncertain()){
+      renderIssueDate();
+      var dating=captureIssueDate();
+      if(dating.businessDate!==undefined){
+        if(!document.getElementById('issueDay').reportValidity())return;
+        dating.backdateReason=dating.backdateReason.trim();
+        if(!dating.backdateReason){document.getElementById('pastReason').focus();swyWarning('กรุณาระบุสาเหตุที่บันทึกย้อนหลัง','เลือกหรือพิมพ์สาเหตุก่อนยืนยัน');return;}
+        Object.assign(payload,dating);
+      }
+    }
     var signature = JSON.stringify(payload);
     if (!issueUncertain() && (!issueRetry || issueRetry.signature !== signature)) issueRetry = {signature:signature,id:crypto.randomUUID()};
     if(issueUncertain()) {
@@ -954,11 +1042,16 @@
       total += lineTotal;
       return esc(b.productName) + ' × ' + b.qty + ' @ ' + esc(money(b.unitPrice)) + ' = ' + esc(money(lineTotal));
     }).join('<br>');
+    if(payload.businessDate){
+      listHtml='<b>วันที่ทำรายการ '+syyBusinessDayLabel(payload.businessDate)+'</b><br>สาเหตุที่บันทึกย้อนหลัง: '+esc(payload.backdateReason)+
+        '<br>หักจากสต๊อกปัจจุบัน ใช้ต้นทุนปัจจุบันและ'+(payload.quoteId?'ราคาตามใบเสนอราคา':'ราคาขายปัจจุบัน')+
+        (alsoInvoice?'<br>ตรวจวันที่ในร่างใบกำกับแยกต่างหาก':'')+'<br><br>'+listHtml;
+    }
     swyConfirm({
-      icon: 'question',
-      title: 'ยืนยันตัดสต๊อก?',
+      icon: payload.businessDate?'warning':'question',
+      title: payload.businessDate?'ยืนยันตัดสต๊อกย้อนหลัง?':'ยืนยันตัดสต๊อก?',
       html: listHtml + '<br><b>ยอดรวม ' + esc(money(total)) + '</b><br><br>เหตุผล: <b>' + esc(payload.reason) + '</b>' + (payload.refNo ? '<br>อ้างอิง: ' + esc(payload.refNo) : ''),
-      confirmText: 'ตัดสต๊อก'
+      confirmText: payload.businessDate?'ตัดย้อนหลัง '+syyBusinessDayLabel(payload.businessDate):'ตัดสต๊อก'
     }).then(function (ok) {
       if (!ok) { issueBusy = false; focusScanInput(); return; }
 
@@ -968,11 +1061,14 @@
       btn.innerHTML = '<span class="spinner"></span>กำลังบันทึก...';
 
       callApi('issueStock', [payload], function (res) {
+        // A restored pending bill blocks the initial catalog fetch until resolved.
+        var resumeCatalog = !products.length && res && (res.success || !res.uncertain);
         issueBusy = false;
         btn.disabled = false;
-        btn.innerHTML = '💾 ยืนยันตัดสต๊อก (F4)';
+        renderIssueDate();
         if (res && res.success) {
           issueRetry = null;clearRememberedIssue();lockIssueInputs(false);
+          restoreIssueDate({});
           var savedLines=res.results || [];
           var summary = savedLines.map(function (r) { return esc(r.productCode) + ': ' + r.before + ' → ' + r.after; }).join('<br>');
           var canOpenInvoice=alsoInvoice && (!res.issueStatus || res.issueStatus==='active') && savedLines.length>0 &&
@@ -1026,10 +1122,11 @@
           } else swyError('ตัดสต๊อกไม่สำเร็จ', esc((res && res.message) || 'ไม่ทราบสาเหตุ'));
           focusScanInput();
         }
+        if(resumeCatalog)loadProducts();
       }, function (err) {
         issueBusy = false;
         btn.disabled = false;
-        btn.innerHTML = '💾 ยืนยันตัดสต๊อก (F4)';
+        renderIssueDate();
         rememberIssue();
         swyError('ยังไม่ยืนยันผลรายการ', 'กดยืนยันซ้ำเพื่อตรวจสอบรายการเดิม · '+esc(syyErrorMessage(err)));
         focusScanInput();
@@ -1050,6 +1147,11 @@
   document.getElementById('mvPageSize').value=mvViewSize;
   XLF.bindHeaderClicks('#mvThead',function(){return movementBillRows();},renderMovements);
 
+  function setPostingFilter(value){
+    postingFilter=value;
+    renderMovements();
+    if(value!=='all'&&!mvPage.complete)loadMovementPage(false);
+  }
   function setMvFilter(v) {
     mvFilter = v;
     renderMovements();
@@ -1069,8 +1171,8 @@
   }
 
   function movementQuery(){return document.getElementById('mvSearchInput').value.trim().toLowerCase();}
-  function movementSearching(){return !!movementQuery()||mvFilter!=='all';}
-  function movementViewSignature(){return JSON.stringify([mvFilter,movementQuery(),mvViewSize,XLF.snapshot('stockHistory')]);}
+  function movementSearching(){return !!movementQuery()||mvFilter!=='all'||postingFilter!=='all';}
+  function movementViewSignature(){return JSON.stringify([mvFilter,postingFilter,movementQuery(),mvViewSize,XLF.snapshot('stockHistory')]);}
 
   function searchMovements(){
     renderMovements();clearTimeout(mvSearchTimer);
@@ -1122,13 +1224,14 @@
   function movementBillRows(rows,completeness){
     var query=movementQuery();
     return syyGroupBillRows(rows||movements,completeness||movementBillCompleteness).filter(function(group){
+      if(postingFilter!=='all' && (postingFilter==='past')!==!!group.businessDate)return false;
       return (mvFilter==='all'||group.type===mvFilter)&&(!query||group.rows.some(function(row){
-        return [row.billNo,row.docNo,row.productName,row.productCode,row.reason,row.refNo,row.user,row.note].map(function(v){return String(v||'').toLowerCase();}).join(' | ').includes(query);
+        return [row.billNo,row.docNo,row.productName,row.productCode,row.reason,row.refNo,row.user,row.note,row.businessDate,row.backdateReason].map(function(v){return String(v||'').toLowerCase();}).join(' | ').includes(query);
       }));
     }).sort(function(a,b){return (Number(b.ts)||0)-(Number(a.ts)||0)||a.key.localeCompare(b.key);}).map(function(group){
       var incoming=group.type==='IN',known=incoming?group.knownCost:group.knownSell;
       group.billLabel=syyBillLabel(group);
-      group.dateKey=group.timeConsistent===false?'หลายเวลา':group.timestamp?new Date(Number(group.ts)+7*3600000).toISOString().slice(0,16).replace('T',' '):'';
+      group.dateKey=group.timeConsistent===false?'หลายเวลา':group.businessDate?group.businessDate:group.timestamp?new Date(Number(group.ts)+7*3600000).toISOString().slice(0,16).replace('T',' '):'';
       group.typeLabel=group.reversal?'ย้อนรายการ':incoming?'รับเข้า':'ตัดออก';
       group.amount=group.complete&&known?(incoming?group.amtCost:group.amtSell):null;
       group.reasonLabel=Object.keys(group.reasons).join(', ');
@@ -1207,7 +1310,7 @@
     var amount=group.amount!==null?money(group.amount):'<span class="cell-empty">—</span><small style="display:block">'+(group.complete?'ไม่ทราบราคาที่บันทึก':'ข้อมูลบิลยังไม่ครบ')+'</small>';
     return '<tr data-row-key="'+esc(group.key)+'"><td><button type="button" class="movement-link" data-movement-id="'+id+'">'+label+'</button>'+syyBillLegacyHtml(group)+
       '<div>'+syyBillStatusHtml(group)+(!group.consistent?'<span class="badge badge-warn">ข้อมูลไม่สอดคล้อง</span>':'')+'</div></td>'+
-      '<td class="movement-date">'+esc(group.timeConsistent===false?'หลายเวลา · ดูรายละเอียด':syyBillDate(group.timestamp))+'</td>'+
+      '<td class="movement-date">'+syyBillDateHtml(group)+'</td>'+
       '<td><span class="badge '+(group.reversal?'badge-warn':group.type==='IN'?'badge-ok':'badge-info')+'">'+esc(group.typeLabel)+'</span></td>'+
       '<td class="text-right mono">'+amount+'</td><td>'+esc(group.reasonLabel||'—')+'</td>'+
       '<td class="text-center col-sticky-right"><div class="row-actions">'+actions+'</div></td></tr>';
@@ -1506,12 +1609,12 @@ syyRegisterFreshness({reload:loadProducts,canRefresh:function(){return !issueBus
 <script>
 syyOnReady(function(){syyDraftRegister('stockissue',{
  blocked:function(){return issueBusy||issueUncertain();},
- capture:function(){return {reason:document.getElementById('inpReason').value,refNo:document.getElementById('inpRefNo').value,note:document.getElementById('inpNote').value,basket:basket.map(function(b){var copy=Object.assign({},b);delete copy.stock;return copy;}),quoteId:pendingQuoteId};},
- restore:function(d){if(issueBusy||issueUncertain()||!d||!Array.isArray(d.basket)||d.basket.length>200)return;basket=d.basket.map(function(b){var p=products.find(function(x){return x.productCode===b.productCode;});return Object.assign({},b,{stock:p?num(p.currentStock):0});});pendingQuoteId=d.quoteId||null;document.getElementById('inpRefNo').value=d.refNo||'';document.getElementById('inpNote').value=d.note||'';renderBasket();}
+ capture:function(){return {dating:captureIssueDate(),reason:document.getElementById('inpReason').value,refNo:document.getElementById('inpRefNo').value,note:document.getElementById('inpNote').value,basket:basket.map(function(b){var copy=Object.assign({},b);delete copy.stock;return copy;}),quoteId:pendingQuoteId};},
+ restore:function(d){if(issueBusy||issueUncertain()||!d||!Array.isArray(d.basket)||d.basket.length>200)return;restoreIssueDate(d.dating||{});if(d.reason)document.getElementById('inpReason').value=d.reason;basket=d.basket.map(function(b){var p=products.find(function(x){return x.productCode===b.productCode;});return Object.assign({},b,{stock:p?num(p.currentStock):0});});pendingQuoteId=d.quoteId||null;document.getElementById('inpRefNo').value=d.refNo||'';document.getElementById('inpNote').value=d.note||'';renderBasket();}
 });});
 </script>
 <script>
-syyOnReady(function(){syyViewRegister('stockissue',function(){return {search:searchInputEl.value,category:document.getElementById('filterCategory').value,stockFilter:stockFilter,mvFilter:mvFilter,historySearch:document.getElementById('mvSearchInput').value,historyPage:mvViewPage,tab:document.getElementById('panelHistory').classList.contains('active')?'history':'issue',scroll:window.scrollY};},function(v){searchInputEl.value=v.search||'';document.getElementById('filterCategory').value=v.category||'';stockFilter=v.stockFilter||'all';mvFilter=['IN','OUT'].includes(v.mvFilter)?v.mvFilter:'all';document.getElementById('mvSearchInput').value=v.historySearch||'';mvViewPage=Math.max(1,Math.min(100,Number(v.historyPage)||1));mvViewSignature=movementViewSignature();renderResults();switchTab(v.tab==='history'?'history':'issue');if(v.tab==='history'&&mvPage.initialized&&!mvPage.busy)renderMovements();requestAnimationFrame(function(){window.scrollTo(0,v.scroll||0);});});});
+syyOnReady(function(){syyViewRegister('stockissue',function(){return {search:searchInputEl.value,category:document.getElementById('filterCategory').value,stockFilter:stockFilter,mvFilter:mvFilter,postingFilter:postingFilter,historySearch:document.getElementById('mvSearchInput').value,historyPage:mvViewPage,tab:document.getElementById('panelHistory').classList.contains('active')?'history':'issue',scroll:window.scrollY};},function(v){searchInputEl.value=v.search||'';document.getElementById('filterCategory').value=v.category||'';stockFilter=v.stockFilter||'all';mvFilter=['IN','OUT'].includes(v.mvFilter)?v.mvFilter:'all';postingFilter=['normal','past'].includes(v.postingFilter)?v.postingFilter:'all';document.querySelector('input[name="posting"][value="'+postingFilter+'"]').checked=true;document.getElementById('mvSearchInput').value=v.historySearch||'';mvViewPage=Math.max(1,Math.min(100,Number(v.historyPage)||1));mvViewSignature=movementViewSignature();renderResults();switchTab(v.tab==='history'?'history':'issue');if(v.tab==='history'&&mvPage.initialized&&!mvPage.busy)renderMovements();requestAnimationFrame(function(){window.scrollTo(0,v.scroll||0);});});});
 </script>
 </body>
 </html>

@@ -1140,7 +1140,9 @@
     var now=new Date(), sixMoAgo=new Date(now.getTime()-183*86400000);
 
     DASH.movements.forEach(function(m){
-      var d=m.ts; if(!d||isNaN(d.getTime())) return;
+      // Use the selected Bangkok day for revenue and movement metrics only.
+      var d=m.businessDate ? new Date(m.businessDate+'T00:00:00+07:00') : m.ts;
+      if(!d||isNaN(d.getTime())) return;
       var k=dashKeys(d);
       [[byDay,k.dayKey],[byMonth,k.monthKey],[byYear,k.yearKey]].forEach(function(pair){
         var map=pair[0], key=pair[1];
@@ -1157,8 +1159,10 @@
       });
       if(m.type==='OUT'){
         var code=m.productCode;
-        if(!lastOut[code]||d>lastOut[code]) lastOut[code]=d;
-        if((m.reason==='ขายหน้าร้าน'||m.reason==='ขาย Online') && (!lastSale[code]||d>lastSale[code])) lastSale[code]=d;
+        if(!m.reversal && !['cancelled','replaced'].includes(m.issueStatus)){
+          if(!lastOut[code]||d>lastOut[code]) lastOut[code]=d;
+          if((m.reason==='ขายหน้าร้าน'||m.reason==='ขาย Online') && (!lastSale[code]||d>lastSale[code])) lastSale[code]=d;
+        }
         if(d>=sixMoAgo) qty6mo[code]=(qty6mo[code]||0)+m.qty;
         var pmKey=code+'|'+k.monthKey; byPM[pmKey]=(byPM[pmKey]||0)+m.qty;
       }
@@ -1671,7 +1675,7 @@
     return {icon:sales?'฿':recv?'↓':'↑',iconBg:'var(--primary-soft)',iconColor:'var(--primary)',title:sales?'รายการบิลขาย (Sales Invoices)':recv?'รายการรับเข้าสต๊อก (Goods Receipts)':'รายการตัดสต๊อก (Stock Issues)',subtitle:period.periodLabel+' · เวลาไทย · '+(DASH.docSort==='amount'?'เรียงตามยอดมากไปน้อย':'เรียงรายการล่าสุดก่อน'),summary:summary,
       heads:[['เลขที่บิล','left'],['วันที่–เวลา','left'],['ผู้ทำรายการ','left'],['มูลค่าในช่วง','right'],['สถานะ','left'],['จัดการ','left']],
       rows:docs.map(function(doc){var known=sales?doc.knownSell:doc.knownCost,action=['admin','staff'].includes(USER_ROLE)&&doc.docNo?'<button type="button" class="btn btn-ghost" data-sales-doc-action="'+esc(doc.docNo)+'" aria-label="ดูรายละเอียดบิล '+esc(syyBillLabel(doc))+'">ดูรายละเอียด</button>':'—';
-        return [{t:dashBillLink(doc),s:mono},{t:esc(doc.timeConsistent===false?'หลายเวลา · ดูรายละเอียด':syyBillDate(doc.timestamp)),s:mono},{t:esc(doc.user||'ไม่ระบุ'),s:left},{t:known?money(amount(doc)):'—',s:right},{t:syyBillStatusHtml(doc)+(!doc.consistent?'<small>ข้อมูลไม่สอดคล้อง</small>':''),s:left},{t:action,s:left}];}),
+        return [{t:dashBillLink(doc),s:mono},{t:syyBillDateHtml(doc),s:mono},{t:esc(doc.user||'ไม่ระบุ'),s:left},{t:known?money(amount(doc)):'—',s:right},{t:syyBillStatusHtml(doc)+(!doc.consistent?'<small>ข้อมูลไม่สอดคล้อง</small>':''),s:left},{t:action,s:left}];}),
       footNote:'แสดง '+docs.length+' ธุรกรรมในช่วงที่เลือก รวมรายการย้อนผลตามวันที่ทำจริง · มูลค่าบิลเต็มและบิลที่เกี่ยวข้องเปิดดูในรายละเอียด'};
   }
   function dashChangeDocSort(value){DASH.docSort=value==='amount'?'amount':'time';DASH.docPage=1;dashRenderDrawers();}
@@ -1798,7 +1802,7 @@
                   '<th style="text-align:right;padding:7px 10px;font-weight:500;font-size:11px;color:var(--faint);border-bottom:1px solid var(--line)">จำนวน</th>'+
                   '<th style="text-align:right;padding:7px 10px;font-weight:500;font-size:11px;color:var(--faint);border-bottom:1px solid var(--line)">คงเหลือ</th></tr></thead><tbody>'+
                   (d.moves.length? d.moves.map(function(mv){ var isIn=mv.type==='IN'; return '<tr style="border-bottom:1px solid var(--line-soft)">'+
-                    '<td class="dash-mono" style="padding:7px 10px;font-size:11.5px;color:var(--muted);white-space:nowrap">'+thDate(mv.timestamp,true)+'</td>'+
+                    '<td class="dash-mono" style="padding:7px 10px;font-size:11.5px;color:var(--muted);white-space:nowrap">'+syyBillDateHtml(mv)+'</td>'+
                     '<td class="dash-mono" style="padding:7px 10px;font-size:11.5px;color:var(--primary);white-space:nowrap">'+esc(mv.billNo||mv.docNo)+'</td>'+
                     '<td style="padding:7px 10px;text-align:center;white-space:nowrap"><span style="'+dashTagStyle(isIn?'ok':'warn',true)+'">'+(isIn?'เข้า':'ออก')+'</span></td>'+
                     '<td class="dash-mono" style="padding:7px 10px;text-align:right;font-weight:600;'+(isIn?'color:var(--ok)':'color:#b91c1c')+'">'+(isIn?'+':'−')+mv.qty+'</td>'+

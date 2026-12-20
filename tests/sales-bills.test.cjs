@@ -2,6 +2,79 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {setup,plain}=require('./support/services.cjs');
 const sale={requestId:'bill-request-0001',reason:'ขายหน้าร้าน',items:[{productCode:'P1',qty:2}]};
+function datedFixture(role='staff'){
+ const s=setup();s.seed();
+ const now='2027-01-01T17:04:00.000Z';
+ s.c.Date=class extends Date {constructor(...args){super(...(args.length?args:[now]));}static now(){return Date.parse(now);}};
+ s.c.readTime=now;
+ s.c.validatedGatewaySession_={session:{username:'seller',role}};
+ const payload={...sale,businessDate:'2026-12-31',backdateReason:'ลืมบันทึก',items:[{productCode:'P1',qty:2,expectedUnitPrice:200}]};
+ return {...s,payload};
+}
+test('backdated sale reserves selected Thai day and preserves actual timestamp, stock, replay and projection',()=>{
+ const s=datedFixture(),c=s.c;
+ s.put('Doc_Running_Numbers/SI_20261231',{Value:7});
+ const result=c.issueStockFromClient_(s.payload,'seller');
+ assert.equal(result.success,true,result.message);
+ assert.equal(result.billNo,'SI-20261231-0008');
+ assert.equal(s.value('Master_Products/P1','Current_Stock'),8);
+ const id='Stock_Movements/'+result.docNo+'-1';
+ assert.equal(s.value(id,'Timestamp'),c.readTime);
+ assert.equal(s.value(id,'Committed_At'),c.readTime);
+ assert.equal(s.value(id,'Is_Backdated'),true);
+ const row=c.getStockMovementDetail_(result.docNo).movements[0];
+ assert.equal(row.businessDate,s.payload.businessDate);assert.equal(row.backdateReason,s.payload.backdateReason);
+ assert.equal(c.getStockMovementPage_({billMode:true}).movements[0].businessDate,row.businessDate);
+ const packed=c.dashboardBootstrap_({year:2026,compactMovements:true}).movements;
+ assert.equal(packed.rows[0][packed.fields.indexOf('businessDate')],row.businessDate);
+ assert.equal(c.dashboardDelta_('2027-01-01T17:03:00Z',{}).movements[0].businessDate,row.businessDate);
+ s.props.STOCK_CLOSED_THROUGH=s.payload.businessDate;
+ assert.equal(c.issueStockFromClient_(s.payload,'seller').replayed,true);
+ assert.equal(c.issueStockFromClient_({...s.payload,businessDate:'2027-01-01'},'seller').success,false);
+ assert.equal(s.commits.length,1);assert.equal(s.commits[0].length,4);
+});
+test('server rejects forged role, missing reason, invalid, today, future, closed and out-of-window dates before writing',()=>{
+ const s=datedFixture();
+ for(const patch of [{role:'admin',businessDate:'2026-12-25'},{backdateReason:'  '},{backdateReason:'x'.repeat(201)},{businessDate:undefined},{businessDate:'2027-01-02'},{businessDate:'2027-01-03'},{businessDate:'2026-12-32'}]){
+   assert.equal(s.c.issueStockFromClient_({...s.payload,...patch},'seller').success,false);
+ }
+ for(const role of ['viewer','staff','admin']){
+   s.c.validatedGatewaySession_.session.role=role;
+   if(role==='viewer'){assert.equal(s.c.issueStockFromClient_(s.payload,'seller').success,false);continue;}
+   const limit=role==='admin'?90:7,day=s.c.addCalendarDays_('2027-01-02',-limit);
+   assert.equal(s.c.issueDating_({...s.payload,businessDate:day},'seller',s.c.readTime).businessDate,day);
+   assert.equal(s.c.issueStockFromClient_({...s.payload,businessDate:s.c.addCalendarDays_(day,-1)},'seller').success,false);
+ }
+ s.props.STOCK_CLOSED_THROUGH=s.payload.businessDate;
+ assert.match(s.c.issueStockFromClient_(s.payload,'seller').message,/ปิดแล้ว/);
+ assert.equal(s.commits.length,0);assert.equal(s.value('Master_Products/P1','Current_Stock'),10);
+});
+test('gateway uses the session role, validates quotation day, and retains negotiated price on a backdated sale',()=>{
+ const s=datedFixture(),c=s.c;
+ const post=role=>{c.getSession_=()=>({username:'seller',role});return c.apiGateway('test','issueStock',[s.payload],'test');};
+ Object.assign(s.payload,{quoteId:'Q1',role:'admin',businessDate:'2026-12-20'});
+ s.payload.items[0].expectedUnitPrice=125;
+ const quote={Status:'ปิดงาน-ขายสำเร็จ',Quote_Date:'2026-12-21',Items_JSON:JSON.stringify([{productCode:'P1',unitPrice:125}])};
+ s.put('Quotations/Q1',quote);
+ assert.equal(post('viewer').success,false);
+ assert.match(post('staff').message,/7 วัน/);
+ assert.match(post('admin').message,/ใบเสนอราคา/);
+ assert.equal(s.commits.length,0);
+ s.payload.businessDate='2026-12-21';
+ const r=post('admin');assert.equal(r.success,true,r.message);
+ assert.equal(s.value('Quotations/Q1','Stock_Issue_Bill_No'),'SI-20261221-0001');
+ assert.equal(s.value('Quotations/Q1','Stock_Issued_At'),s.c.readTime);
+ assert.equal(s.value('Stock_Movements/'+r.docNo+'-1','Unit_Price'),125);
+ assert.equal(s.value('Stock_Movements/'+r.docNo+'-1','User'),'seller');
+});
+test('late postings from the gap between historical and health windows are included exactly once',()=>{
+ const s=datedFixture();
+ for(const [id,day] of [['a','2024-01-01'],['b','2024-12-31'],['c','2026-01-01']]){
+   s.put('Stock_Movements/'+id,{Timestamp:day+'T19:00:00Z',Business_Date:'2024-01-01',Type:'OUT',Qty:1,Product_Code:'P1'});
+ }
+ const data=s.c.dashboardBootstrap_({year:2024});
+ assert.deepEqual(plain(data.movements.map(m=>m.id).sort()),['a','b','c']);
+});
 function old(s,no='SI-old-uuid',stamp='2026-10-18T17:01:00.000Z',id=no+'-1',extra={}){
  s.put('Stock_Movements/'+id,{Doc_No:no,Type:'OUT',Timestamp:stamp,Product_Code:'P1',Qty:2,Unit_Price:125,Stock_Before:10,Stock_After:8,...extra});
 }

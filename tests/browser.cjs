@@ -2187,6 +2187,77 @@ async function main(){
   await check('Deploy audit image metadata cannot replace product business fields with unexpected response properties',async()=>{
     const p=await pageFor('Master_Products.html');await p.evaluate(()=>{const old=respond;respond=(fn,args)=>fn==='getProductImageBatch'?{P1:{imageUrl:'',imageUrls:[],primaryImageIndex:0,imageUpdateTime:'image-v2',productName:'Wrong name',currentStock:9999}}:old(fn,args);productsCache[0].imageDataLoaded=false;productImageCache.clear();requestProductImages(productsCache);});await p.waitForFunction(()=>productsCache[0].imageDataLoaded===true);assert.equal(await p.evaluate(()=>productsCache[0].productName),'Test Part');assert.equal(await p.evaluate(()=>productsCache[0].currentStock),10);assert.deepEqual(p.errors,[]);await p.close();
   });
+  await check('Backdated POS validates dates, retries the identical payload after reload and resets to normal',async()=>{
+    const p=await pageFor('StockIssue.html');
+    await p.evaluate(()=>addToBasket('P1'));
+    await p.locator('#issuePast').check();
+    const yesterday=await p.evaluate(()=>addCalendarDays(businessDate(),-1));
+    for(const width of [390,768,1365]){
+      await p.setViewportSize({width,height:840});
+      assert.ok(await p.locator('#pastFields').evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth+1));
+    }
+    assert.equal(await p.locator('#issueDay').getAttribute('max'),yesterday);
+    await p.locator('#issueDay').fill(await p.evaluate(()=>businessDate()));
+    await p.keyboard.press('F4');
+    await p.locator('.issue-shortcuts button').first().click();
+    await p.keyboard.press('F4');
+    assert.equal(await p.evaluate(()=>apiCalls.some(c=>c.fn==='issueStock')),false);
+    await p.locator('#pastReason').fill('<b>offline</b>');
+    await p.evaluate(()=>{apiFailure='issueStock';});
+    await p.keyboard.press('F4');
+    await p.waitForFunction(()=>issueUncertain()&&!issueBusy);
+    const sent=await p.evaluate(()=>apiCalls.find(c=>c.fn==='issueStock').args[0]);
+    assert.equal(sent.businessDate,yesterday);
+    assert.equal(sent.backdateReason,'<b>offline</b>');
+    assert.ok(await p.evaluate(()=>alerts.some(a=>a.html?.includes('&lt;b&gt;offline'))));
+    await p.reload();
+    await p.waitForFunction(()=>issueUncertain()&&basket.length);
+    assert.equal(await p.locator('#issueDay').inputValue(),yesterday);
+    assert.ok(await p.locator('#issuePast').isDisabled());
+    await p.keyboard.press('F4');
+    await p.waitForFunction(()=>!issueBusy&&!basket.length&&products.length);
+    assert.deepEqual(await p.evaluate(()=>apiCalls.find(c=>c.fn==='issueStock').args[0]),sent);
+    assert.ok(await p.locator('#issueNormal').isChecked());
+    assert.ok(await p.locator('#pastFields').isHidden());
+    await p.evaluate(()=>{addToBasket('P1');confirmIssue();});
+    await p.waitForFunction(()=>apiCalls.filter(c=>c.fn==='issueStock').length===2);
+    assert.equal(await p.evaluate(()=>apiCalls.filter(c=>c.fn==='issueStock')[1].args[0].businessDate),undefined);
+    assert.deepEqual(p.errors,[]);await p.close();
+  });
+  await check('Backdated history filters, shows both dates and escapes the reason',async()=>{
+    const p=await pageFor('StockIssue.html','admin');
+    await p.evaluate(()=>{
+      const line={id:'one',docNo:'A',billNo:'SI-20261231-0001',type:'OUT',productCode:'P1',qty:1,unitPrice:200,reason:'ขายหน้าร้าน',timestamp:'2027-01-01T19:00:00Z'};
+      fixtureMovements=[{...line,businessDate:'2026-12-31',backdateReason:'<img src=x>'},{...line,id:'two',docNo:'B',billNo:'SI-20270102-0001'}];
+      switchTab('history');
+    });
+    await p.locator('#mvBody .movement-link').first().waitFor();
+    await p.locator('[name=posting][value=normal]').check();
+    assert.equal(await p.locator('#mvBody .movement-link').allTextContents().then(a=>a.join()),'SI-20270102-0001');
+    await p.locator('[name=posting][value=past]').check();
+    assert.equal(await p.locator('#mvBody .movement-link').count(),1);
+    assert.match(await p.locator('#mvBody').innerText(),/31\/12\/2569/);
+    await p.locator('#mvBody .movement-link').click();
+    await p.locator('#movementDetailBody').getByText('เวลาบันทึกจริง').waitFor();
+    assert.match(await p.locator('#movementDetailBody').innerText(),/ย้อนหลัง 2 วัน/);
+    assert.equal(await p.locator('#movementDetailBody img').count(),0);
+    assert.deepEqual(p.errors,[]);await p.close();
+  });
+  await check('Backdated Dashboard uses Bangkok sale day for packed rows and reversals across years',async()=>{
+    const p=await pageFor('index.html');
+    const totals=await p.evaluate(()=>{
+      const row={id:'one',docNo:'A',type:'OUT',reason:'ขายหน้าร้าน',productCode:'P1',qty:3,unitPrice:100,costPrice:70,timestamp:'2027-01-01T03:00:00Z',businessDate:'2026-12-31'};
+      const packed={movementFormat:1,fields:Object.keys(row),rows:[Object.values(row)]};
+      const sale=syyDecodeRead({movements:packed}).movements[0];
+      sale.ts=new Date(sale.timestamp);
+      DASH.movements=[sale];dashBuildAggregates();
+      const values=[dashFinalize(DASH.byDay['2026-11-31']).salesValue,dashFinalize(DASH.byYear['2027']).salesValue];
+      DASH.movements.push({...sale,docNo:'R',reversal:true,qty:-3,billCountDelta:-1});
+      dashBuildAggregates();
+      return values.concat([dashFinalize(DASH.byYear['2026']).salesValue,dashFinalize(DASH.byYear['2026']).salesBills]);
+    });
+    assert.deepEqual(totals,[300,0,0,0]);assert.deepEqual(p.errors,[]);await p.close();
+  });
   await require('./support/quality-ui.cjs')({pageFor,check,context,output});
   await hybridContext.close();
   console.log('PASS: '+cases+' browser regression groups');

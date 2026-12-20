@@ -36,19 +36,20 @@ function mapDashboardMovementRow_(row) {
     refNo       : parseFirestoreValue_(f.Ref_No) || "",
     note        : parseFirestoreValue_(f.Note) || "",
     user        : parseFirestoreValue_(f.User) || "",
+    businessDate: parseFirestoreValue_(f.Business_Date) || '',
     timestamp   : ts
   };
 }
 
-function queryDashboardMovementsRange_(fromIso, toIso, committedCursor, snapshotTime) {
-  var field = committedCursor ? "Committed_At" : "Timestamp", filters = [], out = [];
+function queryDashboardMovementsRange_(fromIso, toIso, committedCursor, snapshotTime, businessDays) {
+  var field = businessDays ? "Business_Date" : committedCursor ? "Committed_At" : "Timestamp", filters = [], out = [];
   if (fromIso) {
     var start = committedCursor ? new Date(new Date(fromIso).getTime()-60000).toISOString() : fromIso;
     var value = committedCursor ? {timestampValue:start} : {stringValue:start};
     filters.push({fieldFilter:{field:{fieldPath:field},op:"GREATER_THAN_OR_EQUAL",value:value}});
   }
   if (toIso && !committedCursor) filters.push({fieldFilter:{field:{fieldPath:field},op:"LESS_THAN_OR_EQUAL",value:{stringValue:toIso}}});
-  var fields = ['Timestamp','Doc_No','Bill_No','Issue_Status','Is_Reversal','Bill_Count_Delta','Type','Product_Code','Product_Name','Qty','Stock_After','Unit_Price','Cost_Price','Committed_At','Reason','Ref_No','Note','User'];
+  var fields = ['Timestamp','Business_Date','Doc_No','Bill_No','Issue_Status','Is_Reversal','Bill_Count_Delta','Type','Product_Code','Product_Name','Qty','Stock_After','Unit_Price','Cost_Price','Committed_At','Reason','Ref_No','Note','User'];
   var q = {from:[{collectionId:STOCK_MOVEMENT_COLLECTION}],orderBy:[{field:{fieldPath:field},direction:"DESCENDING"}],select:{fields:fields.map(function(name){return {fieldPath:name};})}};
   if (filters.length === 1) q.where=filters[0];
   else if (filters.length) q.where={compositeFilter:{op:"AND",filters:filters}};
@@ -113,7 +114,7 @@ function buildPoVendorMapForMovements_(movements, includeVendorMap) {
 }
 
 function packDashboardMovements_(movements){
-  var fields=['id','docNo','billNo','issueStatus','reversal','billCountDelta','type','productCode','productName','qty','hasQty','stockAfter','unitPrice','costPrice','hasUnitPrice','hasCostPrice','committedAt','reason','refNo','note','user','timestamp'];
+  var fields=['id','docNo','billNo','issueStatus','reversal','billCountDelta','type','productCode','productName','qty','hasQty','stockAfter','unitPrice','costPrice','hasUnitPrice','hasCostPrice','committedAt','reason','refNo','note','user','timestamp','businessDate'];
   return {movementFormat:1,fields:fields,rows:movements.map(function(m){return fields.map(function(k){return m[k];});})};
 }
 function dashboardCatalogVersion_(){
@@ -125,10 +126,17 @@ function dashboardBootstrap_(options){
   options=options||{};var now=new Date(),current=Number(businessDate_().slice(0,4)),year=Number(options.year)||current;
   if(!Number.isInteger(year)||year<current-4||year>current)throw new Error('ปีไม่ถูกต้อง');
   var start=dashboardRangeStart_(year),healthStart=dashboardRangeStart_(current),end=year===current?now.toISOString():new Date(Date.UTC(year+1,0,1)-7*3600000-1).toISOString();
-  var snapshot=cachedReadResult_('dashboard-correction-v2:'+current+':'+year,[STOCK_MOVEMENT_COLLECTION],60000,function(){
+  var snapshot=cachedReadResult_('dashboard-business-day-v1:'+current+':'+year,[STOCK_MOVEMENT_COLLECTION],60000,function(){
     var ranges=[{start:start,end:end}];
     if(year<current){if(Date.parse(end)+1>=Date.parse(healthStart))ranges[0].end=now.toISOString();else ranges.push({start:healthStart,end:now.toISOString()});}
     var movements=[],readTime='';ranges.forEach(function(range){var rows=queryDashboardMovementsRange_(range.start,range.end,false,readTime);readTime=readTime||rows.readTime;movements=movements.concat(rows);});
+    // For a distant year, a late posting may fall between the two Timestamp
+    // ranges. Only backdated movements carry Business_Date. Use the same snapshot.
+    if (ranges.length > 1) {
+      var seen = new Set(movements.map(function(m){return m.id;}));
+      queryDashboardMovementsRange_(businessDate_(start),businessDate_(end),false,readTime,true)
+        .forEach(function(m){if(!seen.has(m.id))movements.push(m);});
+    }
     return {movements:movements,serverTime:readTime,snapshotLoadedAt:Date.parse(readTime)||Date.now()};
   },options.force===true);
   var catalogVersion=dashboardCatalogVersion_(),dataVersion=null;try{dataVersion=readCacheVersion_(PRODUCT_CATALOG_SCOPES);}catch(ignored){}
@@ -145,7 +153,7 @@ function dashboardDelta_(sinceIso,options) {
   var since=String(sinceIso||'').trim(),time=Date.parse(since);
   if(!since||since.length>64||isNaN(time)||time>Date.now()+60000||Date.now()-time>900000)return {success:false,fullRefresh:true,message:'กรุณาโหลดข้อมูลล่าสุดเพื่อเริ่มซิงก์ใหม่'};
   options=options||{};
-  return cachedReadResult_('dashboard-delta-correction-v2:'+JSON.stringify([since,options.cursor||'',options.catalogVersion,options.catalogExpiresAt,!!options.compactCatalog,options.includePoVendorMap!==false]),PRODUCT_CATALOG_SCOPES.concat([STOCK_MOVEMENT_COLLECTION,'Purchase_Orders']),5000,function(){return getDashboardDeltaUncached_(since,time,options);});
+  return cachedReadResult_('dashboard-delta-business-day-v1:'+JSON.stringify([since,options.cursor||'',options.catalogVersion,options.catalogExpiresAt,!!options.compactCatalog,options.includePoVendorMap!==false]),PRODUCT_CATALOG_SCOPES.concat([STOCK_MOVEMENT_COLLECTION,'Purchase_Orders']),5000,function(){return getDashboardDeltaUncached_(since,time,options);});
 }
 function getDashboardDeltaUncached_(since,time,options){
   options=options||{};var page=queryMovementPage_('Committed_At',new Date(time-60000).toISOString(),{pageSize:200,cursor:options.cursor},null);

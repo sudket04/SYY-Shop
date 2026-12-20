@@ -3979,6 +3979,7 @@ var ACTIVITY_ACTIONS = {
 
 function guessDocId_(fnName, args, result) {
   try {
+    if (fnName==='issueStock' && result && result.billNo) return String(result.billNo);
     if (result && result.id) return String(result.id);
     if (fnName.indexOf("delete") === 0 && args && args[0]) return String(args[0]);
     if (args && args[0] && typeof args[0] === "object" && args[0].docId) return String(args[0].docId);
@@ -3998,7 +3999,7 @@ function logActivity_(username, fnName, args, result) {
       Username  : username,
       Action    : meta.action,
       Function  : fnName,
-      Label     : meta.label,
+      Label     : fnName==='issueStock' && success && result && result.businessDate ? 'ตัดสต๊อกย้อนหลัง · '+result.businessDate : meta.label,
       DocId     : docId,
       Success   : success ? "true" : "false",
       Timestamp : new Date().toISOString()
@@ -4033,7 +4034,8 @@ function clientReadVersion_(scopes){
   var keys=scopes.map(function(name){return collectionCacheBaseKey_(name)+'__disabled';}),disabled=CacheService.getScriptCache().getAll(keys);
   if(keys.some(function(key){return disabled[key];}))throw new Error('Cache bypass');
   var props=PropertiesService.getScriptProperties().getProperties();
-  return (scopes.indexOf('Stock_Movements')>=0||scopes.indexOf('Quotations')>=0?'stock-correction-v1|':'')+
+  return (scopes.indexOf('Stock_Movements')>=0?'stock-business-day-v1|':'')+
+    (scopes.indexOf('Quotations')>=0?'stock-correction-v1|':'')+
     (scopes.indexOf('Quotations')>=0||scopes.indexOf('Master_Tax_Invoice')>=0?'document-versions-v1|':'')+
     scopes.map(function(name){return props['cache_gen_'+name]||'0';}).join('|');
 }
@@ -4905,6 +4907,36 @@ function getProductStockMap_(codes) {
  * ทำใน commit เดียว: ปรับสต๊อกพร้อม precondition + เขียน Stock_Movements ทุกบรรทัด
  * ถ้าคอมมิตไม่ผ่าน จะไม่มีอะไรถูกเขียนเลย (atomic) — สต๊อกกับ log จึงไม่หลุดจากกัน
  */
+// Only the sales day changes. Stock balances and the delta cursor use actual write time.
+function checkStockPeriod_(day) {
+  // Optional Script Property, inclusive Gregorian YYYY-MM-DD in Bangkok.
+  // Without a configured close, the role's rolling limit still applies.
+  var closed = PropertiesService.getScriptProperties().getProperty('STOCK_CLOSED_THROUGH');
+  if (closed && !validDateOnly_(closed)) throw Error('วันปิดงวดสต๊อกไม่ถูกต้อง กรุณาติดต่อผู้ดูแล');
+  if (closed && day <= closed) throw Error('วันที่เลือกอยู่ในงวดที่ปิดแล้ว');
+}
+
+function issueDating_(data, user, now) {
+  var today = businessDate_(now);
+  if (data.businessDate === undefined && data.backdateReason === undefined) return null;
+  var session = validatedGatewaySession_ && validatedGatewaySession_.session;
+  if (!session || session.username !== user || !['admin','staff'].includes(session.role)) throw Error('ไม่มีสิทธิ์ตัดย้อนหลัง');
+  var day = data.businessDate, limit = session.role === 'admin' ? 90 : 7;
+  if (!validDateOnly_(day) || day >= today) throw Error('เลือกวันที่ก่อนวันนี้ตามเวลาไทยเท่านั้น');
+  if (day < addCalendarDays_(today,-limit)) throw Error('ตัดย้อนหลังได้ไม่เกิน '+limit+' วัน');
+  checkStockPeriod_(day);
+  var reason = typeof data.backdateReason === 'string' ? data.backdateReason.trim() : '';
+  if (!reason || reason.length > 200 || /[\x00-\x1f\x7f]/.test(reason)) throw Error('ระบุสาเหตุที่บันทึกย้อนหลังไม่เกิน 200 ตัวอักษร');
+  return {businessDate:day,backdateReason:reason};
+}
+
+function issueDateFields_(dating) {
+  return dating && dating.businessDate ? {
+    Business_Date:{stringValue:dating.businessDate}, Is_Backdated:{booleanValue:true},
+    Backdate_Reason:{stringValue:dating.backdateReason}
+  } : {};
+}
+
 function issueStockFromClient_(d, callerUsername) {
   return issueStock_(d, callerUsername, true);
 }
@@ -4958,6 +4990,8 @@ function issueStock_(d, callerUsername, requireReviewedPrice) {
     //   เฉพาะสินค้าที่อยู่ในใบเสนอราคานั้น แทนราคา Master Product — ตรวจสอบจากเอกสารจริงบน server
     //   เองเท่านั้น (ไม่เชื่อราคาที่ client ส่งมาตรงๆ) กันตั้งราคาปลอมโดยอ้างว่ามาจากใบเสนอราคา
     var nowIso = new Date().toISOString(), docNo = request.docNo;
+    var dating = issueDating_(d, user, nowIso);
+    var billInstant = dating ? dating.businessDate+'T00:00:00+07:00' : nowIso;
 
     // ★ FIX: เดิมอ่านสต๊อกมาตรวจ "พอไหม" ครั้งเดียวแล้วค่อยเขียน increment แยกจังหวะกัน — ถ้า 2 คำขอ
     //   ตัดสต๊อกสินค้าตัวเดียวกัน (เช่นชิ้นสุดท้าย) มาพร้อมกันพอดี ทั้งคู่จะอ่านเจอว่า "พอ" ก่อนที่อีกฝ่าย
@@ -4971,6 +5005,7 @@ function issueStock_(d, callerUsername, requireReviewedPrice) {
       if (d.quoteId) {
         quoteDoc = readExistingDocument_(QUOTATION_COLLECTION,d.quoteId);
         var qf = quoteDoc.fields || {};
+        if (dating && parseFirestoreValue_(qf.Quote_Date) > dating.businessDate) return fail('วันที่ขายต้องไม่ก่อนวันที่ใบเสนอราคา');
         if (!quoteDoc.updateTime || parseFirestoreValue_(qf.Status) !== "ปิดงาน-ขายสำเร็จ") return fail("ใบเสนอราคาต้องปิดงานขายสำเร็จก่อนตัดสต๊อก");
         JSON.parse(parseFirestoreValue_(qf.Items_JSON) || "[]").forEach(function(it) {quotedPriceMap[it.productCode]=Number(it.unitPrice);});
         if (lines0.some(function(l) {return !validBusinessNumber_(quotedPriceMap[l.productCode],0,false);})) return fail("สินค้าหรือราคาไม่ตรงกับใบเสนอราคา");
@@ -5006,7 +5041,7 @@ function issueStock_(d, callerUsername, requireReviewedPrice) {
         .map(function(l){return {productCode:l.productCode,productName:l.productName,previousUnitPrice:l.expectedUnitPrice,unitPrice:l.unitPrice};});
       if (priceChanges.length) return fail('ราคาสินค้าเปลี่ยน กรุณาตรวจยอดใหม่ก่อนยืนยัน', {code:'PRICE_CHANGED',priceChanges:priceChanges});
 
-      var bill = prepareSalesBillNumber_(nowIso,docNo);
+      var bill = prepareSalesBillNumber_(billInstant,docNo);
       var writes = bill.writes.slice();
       lines.forEach(function (l, i) {
         // 1) ลดสต๊อก — ผูก precondition กับ updateTime ที่อ่านมาข้างบน
@@ -5016,7 +5051,7 @@ function issueStock_(d, callerUsername, requireReviewedPrice) {
         writes.push({
           update: {
             name: fsDocPath_(STOCK_MOVEMENT_COLLECTION, docNo + "-" + (i + 1)),
-            fields: {
+            fields: Object.assign(issueDateFields_(dating), {
               Doc_No       : { stringValue: docNo },
               Bill_No      : { stringValue: bill.billNo },
               Type         : { stringValue: "OUT" },
@@ -5033,7 +5068,7 @@ function issueStock_(d, callerUsername, requireReviewedPrice) {
               Note         : { stringValue: String(d.note  || "") },
               User         : { stringValue: user },
               Timestamp    : { stringValue: nowIso }
-            }
+            })
           }
         });
       });
@@ -5042,6 +5077,7 @@ function issueStock_(d, callerUsername, requireReviewedPrice) {
         results:lines.map(function(l) {return {productCode:l.productCode,productName:l.productName,qty:l.qty,unitPrice:l.unitPrice,before:l.before,after:l.after,belowMin:l.after <= l.minStock};})};
       if (quoteDoc) writes.push({update:{name:fsDocPath_(QUOTATION_COLLECTION,d.quoteId),fields:mapToFirestoreFields_({Stock_Issued:"true",Stock_Issue_Doc:docNo,Stock_Issue_Bill_No:bill.billNo,Stock_Issued_By:user,Stock_Issued_At:nowIso})},
         updateMask:{fieldPaths:["Stock_Issued","Stock_Issue_Doc","Stock_Issue_Bill_No","Stock_Issued_By","Stock_Issued_At"]},currentDocument:{updateTime:quoteDoc.updateTime}});
+      if (dating) result.businessDate = dating.businessDate;
       sealStockRequest_(writes,request,result);
       commitAttempted=true;
       commit = fsCommit_(writes);
@@ -5123,6 +5159,8 @@ function stockMovementDto_(document) {
     billNo      : parseFirestoreValue_(f.Bill_No) || "",
     issueStatus : parseFirestoreValue_(f.Issue_Status) || "active",
     issueRevision: Number(parseFirestoreValue_(f.Issue_Revision)) || 0,
+    businessDate: parseFirestoreValue_(f.Business_Date) || '',
+    backdateReason: parseFirestoreValue_(f.Backdate_Reason) || '',
     reversal    : parseFirestoreValue_(f.Is_Reversal) === "true",
     replacedBy  : parseFirestoreValue_(f.Replaced_By) || "",
     correctionId: parseFirestoreValue_(f.Correction_Id) || "",
@@ -5259,7 +5297,7 @@ function completeMovementBillPage_(page){
    if(typeof no!=='string'||!no.trim()||no.length>160||/[\x00-\x1f\x7f]/.test(no))return;
    if(!candidate[no])candidate[no]=[];candidate[no].push(row);
    if(Object.prototype.hasOwnProperty.call(byDoc,no))return;
-   var key='bill-snapshot-v1:'+page.pageInfo.readTime+':'+no,cached=readResultCache_(key,scopes,age);byDoc[no]=key;
+    var key='bill-snapshot-v2:'+page.pageInfo.readTime+':'+no,cached=readResultCache_(key,scopes,age);byDoc[no]=key;
    if(cached&&cached.docNo===no&&cached.complete===true&&Array.isArray(cached.movements)){complete[no]=true;cached.movements.forEach(function(m){rows[m.id]=m;});}else pending.push(no);
  });
  function query(batch){return {from:[{collectionId:STOCK_MOVEMENT_COLLECTION}],where:{fieldFilter:{field:{fieldPath:'Doc_No'},op:'IN',value:{arrayValue:{values:batch.map(function(no){return {stringValue:no};})}}}}};}
@@ -5302,6 +5340,7 @@ function fetchAllStockMovements_() {
     out.push({
       docNo       : parseFirestoreValue_(f.Doc_No)       || "",
       billNo      : parseFirestoreValue_(f.Bill_No) || "",
+      businessDate: parseFirestoreValue_(f.Business_Date) || "",
       type        : parseFirestoreValue_(f.Type)         || "OUT",
       productCode : parseFirestoreValue_(f.Product_Code) || "",
       productName : parseFirestoreValue_(f.Product_Name) || "",
@@ -5411,7 +5450,7 @@ function inspectSalesBillBackfill_() {
   if(!fetched.ok)throw new Error('อ่านประวัติไม่ครบ ห้ามกำหนดเลขย้อนหลัง');
   var days={},invalid=[];
   fetched.docs.forEach(function(doc){var f=doc.fields||{},type=parseFirestoreValue_(f.Type);if(type!=='OUT'){if(type!=='IN')invalid.push(doc.id);return;}
-    try{var no=parseFirestoreValue_(f.Doc_No);if(typeof no!=='string'||!no.trim())throw Error('missing Doc_No');var day=salesBillDay_(parseFirestoreValue_(f.Timestamp));days[day]=(days[day]||0)+1;}catch(e){invalid.push(doc.id);}
+    try{var no=parseFirestoreValue_(f.Doc_No);if(typeof no!=='string'||!no.trim())throw Error('missing Doc_No');if(f.Business_Date || parseFirestoreValue_(f.Is_Reversal)==='true')return;var day=salesBillDay_(parseFirestoreValue_(f.Timestamp));days[day]=(days[day]||0)+1;}catch(e){invalid.push(doc.id);}
   });return {project:PROJECT_ID,days:Object.keys(days).sort().map(function(day){return {day:day,rows:days[day]};}),invalidMovementIds:invalid,readDocuments:fetched.docs.length,writes:0};
 }
 function planSalesBillBackfill_(day) {
@@ -5427,7 +5466,7 @@ function planSalesBillBackfill_(day) {
   var documents=JSON.parse(res.getContentText()).filter(function(r){return !!r.document;}).map(function(r){return r.document;});
   if(documents.length>10000)throw new Error('เกิน 10,000 บรรทัดต่อวัน ต้องจัดแผนเป็นช่วงย่อยก่อน');
   var groups=Object.create(null),used=Object.create(null),max=0;
-  documents.forEach(function(doc){var f=doc.fields||{},type=parseFirestoreValue_(f.Type);if(type==='IN')return;if(type!=='OUT')throw Error('ประเภทประวัติไม่ถูกต้อง ต้องตรวจข้อมูลก่อน');var no=parseFirestoreValue_(f.Doc_No);
+  documents.forEach(function(doc){var f=doc.fields||{},type=parseFirestoreValue_(f.Type);if(type==='IN'||f.Business_Date||parseFirestoreValue_(f.Is_Reversal)==='true')return;if(type!=='OUT')throw Error('ประเภทประวัติไม่ถูกต้อง ต้องตรวจข้อมูลก่อน');var no=parseFirestoreValue_(f.Doc_No);
     if(typeof no!=='string'||!no||!doc.updateTime)throw Error('ข้อมูลเดิมไม่ครบ ห้ามกำหนดเลขอัตโนมัติ');
     var group=groups[no]||(groups[no]={docNo:no,timestamp:parseFirestoreValue_(f.Timestamp),rows:[],numbers:[]});
     group.rows.push({id:doc.name.split('/').pop(),updateTime:doc.updateTime});group.numbers.push(parseFirestoreValue_(f.Bill_No)||'');
@@ -5517,6 +5556,11 @@ function buildStockCorrection_(draft,user) {
   docs.sort(function(a,b){return a.id.localeCompare(b.id,'en',{numeric:true});});
   var original=docs.map(function(doc){return stockMovementDto_({name:fsDocPath_(STOCK_MOVEMENT_COLLECTION,doc.id),fields:doc.fields});});
   var revision=original[0].issueRevision;
+  if(original.some(function(m){return m.businessDate!==original[0].businessDate || m.backdateReason!==original[0].backdateReason;}))throw Error('วันที่หรือสาเหตุย้อนหลังในบิลไม่ตรงกัน');
+  if(original[0].businessDate){
+    if(!validDateOnly_(original[0].businessDate))throw Error('วันที่บิลย้อนหลังไม่ถูกต้อง');
+    checkStockPeriod_(original[0].businessDate);
+  }
   if(revision!==draft.revision)throw Error('บิลเปลี่ยนแปลงแล้ว กรุณาเปิดรายละเอียดใหม่');
   if(original.some(function(m){return m.type!=='OUT'||m.reversal||m.issueStatus!=='active'||m.issueRevision!==revision||!validBusinessNumber_(m.qty,0,true)||!validDocumentId_(m.productCode)||m.reason!==original[0].reason||ISSUE_REASONS.indexOf(m.reason)<0;})||docs.some(function(d){return !d.updateTime;}))throw Error('รายการนี้ถูกยกเลิก/แทนที่ หรือข้อมูลเดิมไม่ครบ');
   if(original.some(function(m,i){var raw=parseFirestoreValue_(docs[i].fields.Qty);return !validBusinessNumber_(raw,0,true)||Number(raw)!==m.qty;}))throw Error('จำนวนสินค้าเดิมไม่ถูกต้อง ต้องตรวจข้อมูลก่อนแก้ไข');
@@ -5612,7 +5656,9 @@ function correctStockIssue_(input,user) {
     if(receipt.result)return receipt.result;
     var plan=buildStockCorrection_(draft,user);
     if(!input.previewToken||input.previewToken!==plan.previewToken)throw Error('ข้อมูลหรือสต๊อกเปลี่ยน กรุณาตรวจตัวอย่างใหม่ก่อนยืนยัน');
-    var now=new Date().toISOString(),newNo=draft.action==='replace'?'SI-C'+draft.requestId:'',bill=draft.action==='replace'?prepareSalesBillNumber_(now,newNo):null;
+    var now=new Date().toISOString(),newNo=draft.action==='replace'?'SI-C'+draft.requestId:'';
+    var source=plan.original[0], billInstant=source.businessDate ? source.businessDate+'T00:00:00+07:00' : now;
+    var bill=draft.action==='replace'?prepareSalesBillNumber_(billInstant,newNo):null;
     var writes=bill?bill.writes.slice():[],status=draft.action==='amend'?'active':draft.action==='cancel'?'cancelled':'replaced',revision=plan.revision+1;
     plan.docs.forEach(function(doc){
       var fields={Issue_Revision:revision,Issue_Status:status,Correction_Id:receipt.id};
@@ -5627,13 +5673,13 @@ function correctStockIssue_(input,user) {
       // Negative OUT is an accounting reversal, never a PO receipt. A distinct
       // Doc_No preserves drilldown identity; Bill_Count_Delta nets the count.
       plan.original.forEach(function(m,i){var x=changesByCode.get(m.productCode);
-        writes.push({update:{name:fsDocPath_(STOCK_MOVEMENT_COLLECTION,receipt.id+'-'+(i+1)),fields:mapToFirestoreFields_({Doc_No:'SC-'+draft.requestId,Bill_No:m.billNo,Type:'OUT',Is_Reversal:'true',Reverses_Doc:draft.docNo,
+        writes.push({update:{name:fsDocPath_(STOCK_MOVEMENT_COLLECTION,receipt.id+'-'+(i+1)),fields:Object.assign(issueDateFields_(m),mapToFirestoreFields_({Doc_No:'SC-'+draft.requestId,Bill_No:m.billNo,Type:'OUT',Is_Reversal:'true',Reverses_Doc:draft.docNo,
           Product_Code:m.productCode,Product_Name:m.productName,Qty:-m.qty,Unit_Price:m.unitPrice,Cost_Price:m.costPrice,Stock_Before:x.before,Stock_After:x.after,
-          Reason:m.reason,Ref_No:m.refNo,Note:draft.correctionReason,User:user,Timestamp:now,Correction_Id:receipt.id,Bill_Count_Delta:i===0?-1:0})},currentDocument:{exists:false}});
+          Reason:m.reason,Ref_No:m.refNo,Note:draft.correctionReason,User:user,Timestamp:now,Correction_Id:receipt.id,Bill_Count_Delta:i===0?-1:0}))},currentDocument:{exists:false}});
       });
       draft.items.forEach(function(item,i){var old=plan.byCode.get(item.productCode)[0],x=changesByCode.get(item.productCode);
-        writes.push({update:{name:fsDocPath_(STOCK_MOVEMENT_COLLECTION,newNo+'-'+(i+1)),fields:mapToFirestoreFields_({Doc_No:newNo,Bill_No:bill.billNo,Type:'OUT',Product_Code:old.productCode,Product_Name:old.productName||old.productCode,Qty:item.qty,
-          Unit_Price:old.unitPrice,Cost_Price:old.costPrice,Stock_Before:x.before,Stock_After:x.after,Reason:old.reason,Ref_No:old.refNo||'',Note:old.note||'',Quote_Id:plan.quote?plan.quote.id:'',User:user,Timestamp:now,Replaces_Doc:draft.docNo,Correction_Id:receipt.id})},currentDocument:{exists:false}});
+        writes.push({update:{name:fsDocPath_(STOCK_MOVEMENT_COLLECTION,newNo+'-'+(i+1)),fields:Object.assign(issueDateFields_(old),mapToFirestoreFields_({Doc_No:newNo,Bill_No:bill.billNo,Type:'OUT',Product_Code:old.productCode,Product_Name:old.productName||old.productCode,Qty:item.qty,
+          Unit_Price:old.unitPrice,Cost_Price:old.costPrice,Stock_Before:x.before,Stock_After:x.after,Reason:old.reason,Ref_No:old.refNo||'',Note:old.note||'',Quote_Id:plan.quote?plan.quote.id:'',User:user,Timestamp:now,Replaces_Doc:draft.docNo,Correction_Id:receipt.id}))},currentDocument:{exists:false}});
       });
     }
     if(plan.quote&&draft.action!=='amend'){
