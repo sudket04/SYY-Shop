@@ -190,8 +190,8 @@
           <? } ?>
         </div>
         <div class="form-group">
-          <label for="inpQuoteDate">วันที่เสนอราคา</label>
-          <input type="date" id="inpQuoteDate" class="form-control">
+          <label for="inpQuoteDate">วันที่เสนอราคา (พ.ศ.)</label>
+          <input type="text" data-syy-date inputmode="numeric" placeholder="วว/ดด/ปปปป" maxlength="10" id="inpQuoteDate" class="form-control">
         </div>
         <div class="form-group">
           <label for="selValidDays">ยืนราคา</label>
@@ -323,7 +323,7 @@ var STATUS_CLASS = {
 };
 
 syyOnReady( function () {
-  document.getElementById('inpQuoteDate').value = businessDate();
+  syySetDateInput(document.getElementById('inpQuoteDate'),businessDate());
   document.getElementById('resultList').addEventListener('scroll', onResultListScroll, {passive:true});
   loadPageData();
 });
@@ -811,7 +811,7 @@ function newQuotation(discard) {
   quoteRequestId = "";
   basket = [];
   document.getElementById('selCustomer').value = '';
-  document.getElementById('inpQuoteDate').value = businessDate();
+  syySetDateInput(document.getElementById('inpQuoteDate'),businessDate());
   document.getElementById('selValidDays').value = '15';
   document.getElementById('inpCustomerPo').value = '';
   document.getElementById('inpVehicleNote').value = '';
@@ -842,7 +842,7 @@ function loadQuotationIntoBuild(docId,discard) {
   }
   sel.value = q.customerId;
   if (window.SYYSelect) SYYSelect.refresh(sel);
-  document.getElementById('inpQuoteDate').value = q.quoteDate || businessDate();
+  syySetDateInput(document.getElementById('inpQuoteDate'),q.quoteDate || businessDate());
   document.getElementById('selValidDays').value = String(q.validDays || 15);
   document.getElementById('inpCustomerPo').value = q.customerPo || '';
   document.getElementById('inpVehicleNote').value = q.vehicleNote || '';
@@ -875,11 +875,13 @@ function saveQuotationNow() {
     syyInvalid(Array.from(document.querySelectorAll('#itemBasket input')).find(function(input){return !input.value.trim()||!input.checkValidity()||input.classList.contains('quote-qty')&&Number(input.value)<=0;})||document.querySelector('#itemBasket input'),'จำนวนต้องมากกว่า 0 และราคาตั้งแต่ 0 ขึ้นไป');swyWarning('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุจำนวนมากกว่า 0 และราคาตั้งแต่ 0 ขึ้นไป'); return;
   }
 
+  var quoteDate=syyReadDateInput(document.getElementById('inpQuoteDate'),true);
+  if(!quoteDate)return;
   var d = {
     docId      : editingDocId,
     expectedUpdateTime: editingQuoteVersion,
     customerId : customerId,
-    quoteDate  : document.getElementById('inpQuoteDate').value,
+    quoteDate  : quoteDate,
     validDays  : document.getElementById('selValidDays').value,
     customerPo : document.getElementById('inpCustomerPo').value,
     vehicleNote: document.getElementById('inpVehicleNote').value,
@@ -932,11 +934,6 @@ function saveQuotationNow() {
 }
 
 /* ═══ พิมพ์ใบเสนอราคาที่บันทึกแล้ว ═══ */
-function thaiDateLong(iso) {
-  var d = new Date(iso);
-  if (isNaN(d.getTime())) return iso || '-';
-  return d.getDate() + ' ' + TH_MONTHS[d.getMonth()] + ' ' + (d.getFullYear() + 543);
-}
 function numberToThaiText(numVal) {
   var digitTh = ['', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า'];
   var placeTh = ['', 'สิบ', 'ร้อย', 'พัน', 'หมื่น', 'แสน', 'ล้าน'];
@@ -1066,8 +1063,8 @@ function printQuotation(docId) {
   var ctx = {
     cust: {Customer_Name:quote.customerName, Customer_Type:quote.customerType, Address:quote.customerAddress,
       Tax_ID:quote.customerTaxId, Branch:quote.customerBranch},
-    t: quote, quoteNo: quote.quoteNo, quoteDateTxt: thaiDateLong(quote.quoteDate),
-    validUntilTxt: thaiDateLong(quote.validUntil||addCalendarDays(quote.quoteDate,quote.validDays||15)),
+    t: quote, quoteNo: quote.quoteNo, quoteDateTxt: thDate(quote.quoteDate),
+    validUntilTxt: thDate(quote.validUntil||addCalendarDays(quote.quoteDate,quote.validDays||15)),
     vehicleNote: quote.vehicleNote, customerPo: quote.customerPo, sellerInfo: sellerInfo
   };
   var rows = (quote.items || []).map(function(row, index) {
@@ -1107,7 +1104,7 @@ function renderStatusFilterBar() {
 }
 function setListFilter(s) { listStatusFilter = s; renderStatusFilterBar(); renderList(); }
 
-var quoteColumns=[{col:'quoteNo',label:'เลขที่ใบเสนอราคา'},{col:'customerName',label:'ลูกค้า'},{col:'quoteDate',label:'วันที่'},{col:'grandTotal',label:'ยอดสุทธิ',type:'number'}];
+var quoteColumns=[{col:'quoteNo',label:'เลขที่ใบเสนอราคา'},{col:'customerName',label:'ลูกค้า'},{col:'quoteDate',label:'วันที่',type:'date'},{col:'grandTotal',label:'ยอดสุทธิ',type:'number'}];
 function renderQuoteHeader(){
   syySetMarkup(document.getElementById('quoteThead'),'<tr><th class="text-center" style="width:50px">#</th>'+quoteColumns.map(function(column){return XLF.th(column.label,'quote',column.col);}).join('')+'<th class="text-center">สถานะ</th><th class="col-sticky-right text-center">จัดการ</th></tr>');
 }
@@ -1214,7 +1211,6 @@ function issueStockFromQuote(docId) {
       syyPostParent({
         action  : 'OPEN_STOCK_ISSUE',
         items   : items,
-        refNo   : q.quoteNo,
         note    : 'ตามใบเสนอราคา ' + q.quoteNo + (q.customerName ? ' · ลูกค้า ' + q.customerName : ''),
         quoteId : q.id
       });

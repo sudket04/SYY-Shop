@@ -133,11 +133,11 @@ function syyBillLegacyHtml(row){
 function syyBillDate(value){
   if(value==null||String(value).trim()==='')return 'ไม่ระบุวันเวลา';
   var date=new Date(value);if(isNaN(date.getTime()))return 'ไม่ระบุวันเวลา';
-  return new Intl.DateTimeFormat('th-TH',{timeZone:'Asia/Bangkok',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(date)+' น.';
+  return thDate(date,true)+' น.';
 }
 function syyBusinessDayLabel(day){
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(day||''))return 'ไม่ระบุวันที่';
-  return day.slice(8)+'/'+day.slice(5,7)+'/'+(Number(day.slice(0,4))+543);
+  var formatted=thDate(day);
+  return formatted==='-'?'ไม่ระบุวันที่':formatted;
 }
 function syyBillDateHtml(row){
   if(row.timeConsistent===false)return 'หลายเวลา · ดูรายละเอียด';
@@ -222,13 +222,120 @@ function syyCorrectionTotals(original,items,catalog,action,add,multiply){
 }
 
 var TH_MONTHS=['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
-function thDate(iso,withTime){
-  var d=new Date(iso);
-  if(isNaN(d.getTime())) return iso||'-';
-  var s=d.getDate()+' '+TH_MONTHS[d.getMonth()]+' '+(d.getFullYear()+543);
-  if(withTime) s+=' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
-  return s;
+// Date-only fields keep their calendar day. Timestamp fields use Bangkok time.
+function thDate(value,withTime){
+  if(value==null || value==='') return '-';
+  var day,time='';
+  if(typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value)){
+    if(!addCalendarDays(value,0))return '-';
+    day=value;
+  }else{
+    var stamp=new Date(value);
+    if(!Number.isFinite(stamp.getTime()))return '-';
+    var local=new Date(stamp.getTime()+7*3600000).toISOString();
+    day=local.slice(0,10);
+    if(withTime)time=' '+local.slice(11,16);
+  }
+  return day.slice(8)+'/'+day.slice(5,7)+'/'+String(Number(day.slice(0,4))+543).padStart(4,'0')+time;
 }
+
+function syyParseThaiDate(value){
+  var typed=String(value||'').trim().replace(/[๐-๙]/g,function(ch){return String(ch.charCodeAt(0)-0x0e50);});
+  var parts=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(typed)||/^(\d{2})(\d{2})(\d{4})$/.exec(typed);
+  if(!parts)return '';
+  var year=Number(parts[3])-543;
+  if(year<0)return '';
+  var day=String(year).padStart(4,'0')+'-'+parts[2]+'-'+parts[1];
+  return addCalendarDays(day,0);
+}
+
+function syySetDateInput(input,day){
+  input.value=day ? thDate(day) : '';
+  input.setCustomValidity('');
+}
+
+function syyReadDateInput(input,required){
+  var day=syyParseThaiDate(input.value), error='';
+  if(!day&&(required||input.value.trim()))error='กรุณากรอกวันที่ พ.ศ. รูปแบบ วว/ดด/ปปปป';
+  if(day&&((input.dataset.minDate&&day<input.dataset.minDate)||(input.dataset.maxDate&&day>input.dataset.maxDate)))error='วันที่อยู่นอกช่วงที่เลือกได้';
+  input.setCustomValidity(error);
+  if(error){input.reportValidity();return null;}
+  return day;
+}
+
+function syyOpenDatePicker(input){
+  if(input.matches(':disabled'))return;
+  var selected=syyParseThaiDate(input.value), min=input.dataset.minDate, max=input.dataset.maxDate;
+  var starting=selected||businessDate();
+  if(min&&starting<min)starting=min;
+  if(max&&starting>max)starting=max;
+  var month=starting.slice(0,7)+'-01';
+  var dialog=document.createElement('dialog');
+  dialog.className='syy-date-picker';
+  dialog.setAttribute('aria-label','เลือกวันที่ พ.ศ.');
+  dialog.innerHTML='<div class="syy-date-picker-head"><button type="button" class="btn btn-ghost" aria-label="เดือนก่อน">‹</button><b aria-live="polite"></b><button type="button" class="btn btn-ghost" aria-label="เดือนถัดไป">›</button></div><div class="syy-date-days"></div><button type="button" class="btn btn-ghost syy-date-close">ปิดปฏิทิน</button>';
+  var heading=dialog.querySelector('b'), nav=dialog.querySelectorAll('.syy-date-picker-head button'), grid=dialog.querySelector('.syy-date-days');
+  function move(offset){
+    var date=new Date(month+'T00:00:00Z');
+    date.setUTCMonth(date.getUTCMonth()+offset);
+    return date.toISOString().slice(0,10);
+  }
+  function render(){
+    var next=move(1), prev=move(-1);
+    heading.textContent=TH_MONTHS[Number(month.slice(5,7))-1]+' '+(Number(month.slice(0,4))+543);
+    nav[0].disabled=prev<'0000-01-01'||!!(min&&month<=min);
+    nav[1].disabled=next>'9456-12-01'||!!(max&&next>max);
+    grid.replaceChildren();
+    ['อา','จ','อ','พ','พฤ','ศ','ส'].forEach(function(name){
+      var span=document.createElement('span');span.textContent=name;grid.appendChild(span);
+    });
+    for(var gap=new Date(month+'T00:00:00Z').getUTCDay();gap>0;gap--)grid.appendChild(document.createElement('span'));
+    for(var day=month;day<next;day=addCalendarDays(day,1)){
+      var button=document.createElement('button');
+      button.type='button';button.className='btn btn-ghost';
+      button.textContent=String(Number(day.slice(8)));
+      button.dataset.day=day;button.setAttribute('aria-label',thDate(day));
+      if(day===selected)button.setAttribute('aria-pressed','true');
+      button.disabled=!!((min&&day<min)||(max&&day>max));
+      grid.appendChild(button);
+    }
+  }
+  nav[0].onclick=function(){month=move(-1);render();};
+  nav[1].onclick=function(){month=move(1);render();};
+  dialog.querySelector('.syy-date-close').onclick=function(){dialog.close();};
+  grid.onclick=function(event){
+    var choice=event.target.closest('button[data-day]');
+    if(!choice||choice.disabled)return;
+    syySetDateInput(input,choice.dataset.day);
+    dialog.close();
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    input.dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  dialog.addEventListener('close',function(){dialog.remove();if(!input.matches(':disabled'))input.focus();},{once:true});
+  document.body.appendChild(dialog);
+  render();
+  dialog.showModal();
+  (grid.querySelector('[aria-pressed="true"]:enabled')||grid.querySelector('button:enabled')||dialog.querySelector('.syy-date-close')).focus();
+}
+
+function syyMountDateInputs(root){
+  root.querySelectorAll('input[data-syy-date]').forEach(function(input){
+    if(input.parentElement.classList.contains('syy-date-field'))return;
+    var wrap=document.createElement('div'), button=document.createElement('button');
+    wrap.className='syy-date-field';
+    button.type='button';button.className='btn btn-ghost';
+    button.textContent='ปฏิทิน';button.setAttribute('aria-label','เปิดปฏิทิน พ.ศ.');
+    button.setAttribute('aria-haspopup','dialog');
+    button.onclick=function(){syyOpenDatePicker(input);};
+    input.before(wrap);wrap.append(input,button);
+    input.addEventListener('input',function(){input.setCustomValidity('');});
+    input.addEventListener('change',function(){
+      var day=syyParseThaiDate(input.value);
+      if(day)syySetDateInput(input,day);
+    });
+  });
+}
+syyOnReady(function(){syyMountDateInputs(document);});
 
 /* ── Toast: ใช้แทน popup "บันทึกสำเร็จ" ที่ต้องกดตกลง ── */
 function toast(msg,type,ms){
@@ -741,7 +848,7 @@ function syyDocumentPager(options){
   container.appendChild(host);var label=host.querySelector('.syy-page-count'),buttons=host.querySelectorAll('button'),viewLabel=host.querySelector('.syy-display-pages span');
   var sizeLabel=document.createElement('label');sizeLabel.textContent='รายการ / หน้า ';var sizeSelect=document.createElement('select');sizeSelect.className='select';sizeSelect.dataset.syyNoSearch='true';sizeSelect.style.width='auto';sizeSelect.setAttribute('aria-label','จำนวนเอกสารต่อหน้า');[25,50,100].forEach(function(size){var option=document.createElement('option');option.value=size;option.textContent=size;sizeSelect.appendChild(option);});sizeSelect.value=viewSize;sizeLabel.appendChild(sizeSelect);host.appendChild(sizeLabel);
   sizeSelect.onchange=function(){viewSize=Number(sizeSelect.value);viewPage=1;syyViewPreference('documents:'+options.key+':size',viewSize);options.render();};
-  var form=document.createElement('form');form.className='syy-document-search';form.innerHTML='<label>เลขเอกสารตรงตัว<input type="search" name="number" maxlength="120" placeholder="ระบุเลขเต็มตามเอกสาร"></label><details class="syy-search-dates"><summary>เลือกช่วงวันที่ (ค.ศ.)</summary><div><label>ตั้งแต่วันที่ (ค.ศ.)<input type="date" name="from"></label><label>ถึงวันที่ (ค.ศ.)<input type="date" name="to"></label></div></details><button class="btn btn-primary" type="submit">ค้นหาทั้งช่วง</button><button class="btn btn-ghost" type="button">ล้างการค้นหา</button><small>ค้นหาจากเซิร์ฟเวอร์ในปี/ช่วงวันที่ที่เลือก · ตัวกรองคอลัมน์และสถานะกรองเฉพาะรายการที่โหลด</small>';
+  var form=document.createElement('form');form.className='syy-document-search';form.innerHTML='<label>เลขเอกสารตรงตัว<input type="search" name="number" maxlength="120" placeholder="ระบุเลขเต็มตามเอกสาร"></label><details class="syy-search-dates"><summary>เลือกช่วงวันที่ (พ.ศ.)</summary><div><section><label for="syyDateFrom">ตั้งแต่วันที่ (พ.ศ.)</label><input id="syyDateFrom" type="text" name="from" data-syy-date inputmode="numeric" placeholder="วว/ดด/ปปปป" maxlength="10"></section><section><label for="syyDateTo">ถึงวันที่ (พ.ศ.)</label><input id="syyDateTo" type="text" name="to" data-syy-date inputmode="numeric" placeholder="วว/ดด/ปปปป" maxlength="10"></section></div></details><button class="btn btn-primary" type="submit">ค้นหาทั้งช่วง</button><button class="btn btn-ghost" type="button" data-search-reset>ล้างการค้นหา</button><small>ค้นหาจากเซิร์ฟเวอร์ในปี/ช่วงวันที่ที่เลือก · ตัวกรองคอลัมน์และสถานะกรองเฉพาะรายการที่โหลด</small>';
   container.insertBefore(form,options.searchBefore?container.querySelector(options.searchBefore):container.firstChild);var dateDetails=form.querySelector('details'),mobile=matchMedia('(max-width:767px)');dateDetails.open=!mobile.matches;mobile.addEventListener('change',function(){dateDetails.open=!mobile.matches;});
   function filtered(){return !!(criteria.number||criteria.from||criteria.to);}
   function render(){label.textContent=(info.readTime?'ข้อมูล ณ '+new Date(info.readTime).toLocaleTimeString('th-TH')+' · ':'')+'โหลดแล้ว '+options.rows().length+' รายการ'+(filtered()?' · ผลการค้นหาจากเซิร์ฟเวอร์':'')+(info.hasMore?' · ยังไม่ครบ · ตัวกรอง/ผลรวมใช้เฉพาะรายการที่โหลด':' · ครบช่วงที่เลือก');buttons[0].hidden=buttons[1].hidden=!info.hasMore;buttons[0].style.display=buttons[1].style.display=info.hasMore?'':'none';buttons.forEach(function(b){b.disabled=busy;});buttons[2].disabled=busy||viewPage<=1;buttons[3].disabled=busy||viewPage>=Math.ceil(viewTotal/viewSize);host.querySelector('.syy-display-pages').style.display=viewTotal>viewSize?'':'none';viewLabel.textContent=viewTotal?'แสดง '+((viewPage-1)*viewSize+1)+'–'+Math.min(viewPage*viewSize,viewTotal)+' จาก '+viewTotal+' รายการที่กรองแล้ว':'ไม่มีรายการในหน้าที่เลือก';form.querySelectorAll('button').forEach(function(b){b.disabled=busy;});}
@@ -752,13 +859,21 @@ function syyDocumentPager(options){
     },function(error){if(request!==generation)return;busy=false;if(replace)criteria=Object.assign({},appliedCriteria);render();toast(syyErrorMessage(error)+' · ข้อมูลเดิมยังอยู่','err');});
   }
   function next(all){if(!busy&&info.hasMore)fetchPage({cursor:info.nextCursor,pageSize:200},false,all);}
-  function search(){var values={number:form.elements.number.value.trim(),from:form.elements.from.value,to:form.elements.to.value};if(values.from&&values.to&&values.from>values.to){syyInvalid(form.elements.from,'วันที่เริ่มต้องไม่เกินวันที่สิ้นสุด');return;}
+  function search(){
+    var from=syyReadDateInput(form.elements.from);
+    if(from===null)return;
+    var to=syyReadDateInput(form.elements.to);
+    if(to===null)return;
+    var values={number:form.elements.number.value.trim(),from:from,to:to};
+    if(from&&to&&from>to){syyInvalid(form.elements.from,'วันที่เริ่มต้องไม่เกินวันที่สิ้นสุด');return;}
     if(busy)return;criteria=values;viewPage=1;fetchPage({pageSize:50},true,false);
   }
-  form.onsubmit=function(event){event.preventDefault();search();};form.querySelector('button[type="button"]').onclick=function(){form.reset();search();};buttons[0].onclick=function(){next(false);};buttons[1].onclick=function(){next(true);};
+  form.onsubmit=function(event){event.preventDefault();search();};form.querySelector('[data-search-reset]').onclick=function(){form.reset();search();};syyMountDateInputs(form);buttons[0].onclick=function(){next(false);};buttons[1].onclick=function(){next(true);};
   buttons[2].onclick=function(){if(viewPage>1){viewPage--;options.render();}};buttons[3].onclick=function(){if(viewPage<Math.ceil(viewTotal/viewSize)){viewPage++;options.render();}};
-  var saved=syyLocalGet('view',options.key),restored=false;if(saved&&saved.search)Object.keys(saved.search).forEach(function(k){if(form.elements[k])form.elements[k].value=saved.search[k];});
-  return {reset:function(value,preservePage){generation++;busy=false;info=value||{hasMore:false,nextCursor:''};criteria=info.search||{};appliedCriteria=Object.assign({},criteria);var fields=['number','from','to'];fields.forEach(function(k){form.elements[k].value=criteria[k]||'';});if(!preservePage)viewPage=1;render();if(!restored){restored=true;if(saved&&saved.search&&fields.some(function(k){return saved.search[k]&&(saved.search[k]||'')!==(criteria[k]||'');}))setTimeout(function(){fields.forEach(function(k){form.elements[k].value=saved.search[k]||'';});search();},0);}},render:render,hasMore:function(){return !!info.hasMore;},filtered:filtered,searchOptions:function(){return Object.assign({},criteria);},busy:function(){return busy;},canRefresh:function(){return !busy&&viewPage===1&&options.rows().length<=viewSize;},cancel:function(){generation++;busy=false;render();},beginRefresh:function(){generation++;busy=true;render();},next:next,
+  function setSearchFields(values){form.elements.number.value=values.number||'';syySetDateInput(form.elements.from,values.from);syySetDateInput(form.elements.to,values.to);}
+  var saved=syyLocalGet('view',options.key),restored=false;
+  if(saved&&saved.search)setSearchFields(saved.search);
+  return {reset:function(value,preservePage){generation++;busy=false;info=value||{hasMore:false,nextCursor:''};criteria=info.search||{};appliedCriteria=Object.assign({},criteria);var fields=['number','from','to'];setSearchFields(criteria);if(!preservePage)viewPage=1;render();if(!restored){restored=true;if(saved&&saved.search&&fields.some(function(k){return saved.search[k]&&(saved.search[k]||'')!==(criteria[k]||'');}))setTimeout(function(){setSearchFields(saved.search);search();},0);}},render:render,hasMore:function(){return !!info.hasMore;},filtered:filtered,searchOptions:function(){return Object.assign({},criteria);},busy:function(){return busy;},canRefresh:function(){return !busy&&viewPage===1&&options.rows().length<=viewSize;},cancel:function(){generation++;busy=false;render();},beginRefresh:function(){generation++;busy=true;render();},next:next,
     window:function(rows,scope){var signature=String(scope||'');if(signature!==viewScope){viewPage=1;viewScope=signature;}viewTotal=rows.length;viewPage=Math.max(1,Math.min(viewPage,Math.ceil(viewTotal/viewSize)||1));render();return rows.slice((viewPage-1)*viewSize,viewPage*viewSize);},offset:function(){return (viewPage-1)*viewSize;}};
 }
 
@@ -1083,7 +1198,7 @@ function syyErrorMessage(error){
   return message&&message.length<=250?message:'ดำเนินการไม่สำเร็จ กรุณาลองโหลดข้อมูลอีกครั้ง ข้อมูลร่างยังอยู่';
 }
 function syyReadFields(root){var values={};document.querySelectorAll(root+' input[id],'+root+' select[id],'+root+' textarea[id]').forEach(function(field){if(/password|token|otp|secret|recovery|file/i.test(field.type+' '+field.id))return;values[field.id]=field.type==='checkbox'?field.checked:field.value;});return values;}
-function syyWriteFields(values){Object.keys(values||{}).forEach(function(id){var field=document.getElementById(id);if(!field||/password|token|otp|secret|recovery|file/i.test(field.type+' '+id))return;if(field.type==='checkbox')field.checked=!!values[id];else field.value=String(values[id]??'');});if(window.SYYSelect)SYYSelect.refresh(document);}
+function syyWriteFields(values){Object.keys(values||{}).forEach(function(id){var field=document.getElementById(id);if(!field||/password|token|otp|secret|recovery|file/i.test(field.type+' '+id))return;if(field.type==='checkbox')field.checked=!!values[id];else if(field.hasAttribute('data-syy-date')&&/^\d{4}-\d{2}-\d{2}$/.test(values[id]))syySetDateInput(field,values[id]);else field.value=String(values[id]??'');});if(window.SYYSelect)SYYSelect.refresh(document);}
 function syyDraftRegister(name,adapter){
   var id=syyIdentity();if(!id||!['staff','admin'].includes(id.role))return;
   syyDrafts[name]={adapter:adapter,ready:false,baseline:JSON.stringify(adapter.capture()),early:null,earlyKey:syyLocalGet('draft',name)?'draft-early':'draft',busy:false,warning:false};
@@ -1241,7 +1356,7 @@ syyOnReady(function(){
     var fields='<div><span class="sk" style="width:52%"></span><span class="sk" style="width:75%;margin-top:8px"></span></div>';
     return '<div role="status"><span class="syy-sr-only">กำลังโหลดรายละเอียดบิล</span><div aria-hidden="true"><div class="movement-meta">'+fields.repeat(7)+'</div>'+syyMovementDetailTable(skeletonRows(syyMovementDetailColumns.length,3))+'<div class="movement-summary"><span class="sk" style="width:34%"></span><span class="sk" style="width:20%"></span></div></div></div>';
   }
-  function syyMovementDetailHtml(data,formatTime){
+  function syyMovementDetailHtml(data,hideReceiptReference){
     var rows=data.movements,complete=data.complete!==false;
     function values(key,format){var out=[];rows.forEach(function(m){var value=format?format(m[key]):String(m[key]||'');if(value&&out.indexOf(value)<0)out.push(value);});return out.join('\n')||'—';}
     function field(label,value){return '<div><span class="label">'+esc(label)+'</span><div class="value">'+esc(value)+'</div></div>';}
@@ -1260,9 +1375,9 @@ syyOnReady(function(){
       var days=Number.isFinite(Date.parse(recorded))?(Date.parse(businessDate(recorded))-Date.parse(day))/86400000:NaN;
       posting=field('วันที่ทำรายการ',syyBusinessDayLabel(day)+(days>0?' · ย้อนหลัง '+days+' วัน':''))+field('สาเหตุที่บันทึกย้อนหลัง',values('backdateReason'));
     }
-    var html='<div class="movement-meta">'+field('เลขที่บิล / รายการ',syyBillLabel({billNo:data.billNo||rows[0].billNo,docNo:data.docNo}))+(data.billNo||rows[0].billNo?field('รหัสอ้างอิงระบบเดิม',data.docNo):'')+field('ประเภท',values('type',function(t){return t==='IN'?'รับสินค้าเข้า':'ตัดสต๊อก / ขายหน้าร้าน';}))+posting+field(posting?'เวลาบันทึกจริง':'เวลาที่ทำรายการ',values('timestamp',formatTime||syyBillDate))+field('ผู้ทำรายการ',values('user'))+field('เหตุผล',values('reason'))+field('เลขอ้างอิง',values('refNo'))+field('ใบเสนอราคาที่เกี่ยวข้อง',values('quoteId'))+field('หมายเหตุ',values('note'))+'</div>';
+    var html='<div class="movement-meta">'+field('เลขที่บิล / รายการ',syyBillLabel({billNo:data.billNo||rows[0].billNo,docNo:data.docNo}))+(data.billNo||rows[0].billNo?field('รหัสรายการในระบบ',data.docNo):'')+field('ประเภท',values('type',function(t){return t==='IN'?'รับสินค้าเข้า':'ตัดสต๊อก / ขายหน้าร้าน';}))+posting+field(posting?'เวลาบันทึกจริง':'เวลาที่ทำรายการ',values('timestamp',syyBillDate))+field('ผู้ทำรายการ',values('user'))+field('เหตุผล',values('reason'))+(!hideReceiptReference&&rows[0].type==='IN'?field('ใบสั่งซื้อ',values('refNo')):'')+field('ใบเสนอราคาที่เกี่ยวข้อง',values('quoteId'))+field('หมายเหตุ',values('note'))+'</div>';
     if(rows[0].issueStatus&&rows[0].issueStatus!=='active')html+='<div class="alert alert-warn">สถานะ: '+esc(rows[0].issueStatus==='cancelled'?'ยกเลิกแล้ว':'มีบิลทดแทน')+(rows[0].replacedBy?' · รหัสบิลทดแทน '+esc(rows[0].replacedBy):'')+'</div>';
-    if(data.correction)html+='<div class="alert">แก้ไขโดย '+esc(data.correction.user)+' · '+esc(data.correction.reason)+'<br>หมายเหตุเดิม: '+esc(data.correction.previousNote||'—')+' · อ้างอิงเดิม: '+esc(data.correction.previousRefNo||'—')+'</div>';
+    if(data.correction)html+='<div class="alert">แก้ไขโดย '+esc(data.correction.user)+' · '+esc(data.correction.reason)+'<br>หมายเหตุเดิม: '+esc(data.correction.previousNote||'—')+'</div>';
     if(rows.some(function(m){return m.reversal;}))html+='<div class="alert alert-warn">รายการย้อนผลบิล · มูลค่าหักจากยอดเดิม ยอดสต๊อกก่อน/หลังเป็นผลรวมของการแก้ไขทั้งชุด</div>';
     var related=Array.from(new Set(rows.flatMap(function(m){return [m.replacedBy,m.reversesDoc,m.replacesDoc];}).filter(Boolean)));if(related.length)html+='<p>รายการที่เกี่ยวข้อง: '+related.map(function(doc){return '<button type="button" class="btn btn-ghost" data-related-doc="'+esc(doc)+'">'+esc(doc)+'</button>';}).join(' ')+'</p>';
     if(data.correction)html+='<div data-syy-audit><div class="syy-audit-rows"></div><p class="syy-audit-error" role="status"></p><button type="button" class="btn btn-ghost" data-audit-doc="'+esc(data.docNo)+'">ดูประวัติการแก้ไข</button></div>';
@@ -1280,7 +1395,7 @@ document.addEventListener('click',function(event){
  var link=event.target.closest('[data-related-doc]');if(link){var doc=link.dataset.relatedDoc;if(typeof dashOpenBill==='function')dashOpenBill(doc);else if(typeof requestMovementDetail==='function'){movementDetailDocNo=doc;requestMovementDetail(doc);}return;}
  var button=event.target.closest('[data-audit-doc]');if(!button||button.disabled)return;var box=button.closest('[data-syy-audit]');button.disabled=true;box.querySelector('.syy-audit-error').textContent='กำลังโหลดประวัติ…';
  callApi('getStockIssueCorrectionHistory',[button.dataset.auditDoc,{cursor:button.dataset.auditCursor||''}],function(data){if(!button.isConnected)return;button.disabled=false;if(!data||!Array.isArray(data.entries)){box.querySelector('.syy-audit-error').textContent='โหลดประวัติไม่ครบ กรุณาลองใหม่';return;}
-  box.querySelector('.syy-audit-error').textContent=data.entries.length?'':'ไม่มีประวัติเพิ่มเติม';box.querySelector('.syy-audit-rows').insertAdjacentHTML('beforeend',data.entries.map(function(row){var labels={amend:'แก้หมายเหตุ/อ้างอิง',replace:'ออกบิลทดแทน',cancel:'ยกเลิกบิล'};return '<div class="alert"><b>'+esc(labels[row.action]||row.action)+'</b> · '+esc(syyBillDate(row.timestamp))+' · '+esc(row.user)+'<br>'+esc(row.reason)+'<br>หมายเหตุ: '+esc(row.previousNote||'—')+' → '+esc(row.note||'—')+'<br>อ้างอิง: '+esc(row.previousRefNo||'—')+' → '+esc(row.refNo||'—')+(row.replacementBillNo?'<br>บิลทดแทน '+esc(row.replacementBillNo):'')+'</div>';}).join(''));button.dataset.auditCursor=data.nextCursor||'';button.textContent='ดูประวัติก่อนหน้า';button.hidden=!data.nextCursor;
+  box.querySelector('.syy-audit-error').textContent=data.entries.length?'':'ไม่มีประวัติเพิ่มเติม';box.querySelector('.syy-audit-rows').insertAdjacentHTML('beforeend',data.entries.map(function(row){var labels={amend:'แก้หมายเหตุ',replace:'ออกบิลทดแทน',cancel:'ยกเลิกบิล'};return '<div class="alert"><b>'+esc(labels[row.action]||row.action)+'</b> · '+esc(syyBillDate(row.timestamp))+' · '+esc(row.user)+'<br>'+esc(row.reason)+'<br>หมายเหตุ: '+esc(row.previousNote||'—')+' → '+esc(row.note||'—')+(row.replacementBillNo?'<br>บิลทดแทน '+esc(row.replacementBillNo):'')+'</div>';}).join(''));button.dataset.auditCursor=data.nextCursor||'';button.textContent='ดูประวัติก่อนหน้า';button.hidden=!data.nextCursor;
  },function(error){if(!button.isConnected)return;button.disabled=false;box.querySelector('.syy-audit-error').textContent=syyErrorMessage(error);});
 });
 var syyLibraries=Object.create(null);

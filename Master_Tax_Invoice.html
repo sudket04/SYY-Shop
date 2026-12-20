@@ -115,9 +115,9 @@
             <span class="field-hint">รูปแบบ SYY 0001/08/67 — รันตามเดือน/ปีของวันที่ออกใบ</span>
           </div>
           <div class="form-group">
-            <label>วันที่ออกใบกำกับภาษี <span style="color:#dc2626;">*</span></label>
-            <input type="date" id="modalInvoiceDate" class="form-control" required onchange="updateInvoiceNoPreview(); clearFieldError('modalInvoiceDate');">
-            <span class="field-error" id="err_modalInvoiceDate">กรุณาระบุวันที่ออกใบกำกับภาษี</span>
+            <label for="modalInvoiceDate">วันที่ออกใบกำกับภาษี (พ.ศ.) <span style="color:#dc2626;">*</span></label>
+            <input type="text" data-syy-date inputmode="numeric" placeholder="วว/ดด/ปปปป" maxlength="10" id="modalInvoiceDate" class="form-control" required onchange="updateInvoiceNoPreview(); clearFieldError('modalInvoiceDate');">
+            <span class="field-error" id="err_modalInvoiceDate">กรุณาระบุวันที่ พ.ศ. แบบ วว/ดด/ปปปป</span>
           </div>
         </div>
 
@@ -607,13 +607,6 @@ function formatTaxIdInput(el) { el.value = el.value.replace(/\D/g, '').slice(0, 
 var THAI_MONTHS = ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
 var THAI_MONTHS_SHORT = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
 
-function thaiDateLong(dateStr) {
-  if (!dateStr) return '-';
-  var d = new Date(dateStr + 'T00:00:00');
-  if (isNaN(d.getTime())) return dateStr;
-  return d.getDate() + ' ' + THAI_MONTHS[d.getMonth()] + ' ' + (d.getFullYear() + 543);
-}
-
 /* ═══ Tabs ═══ */
 function switchTab(which) {
   // ★ กันเรียก dash ตรงๆ ตอนเลือก "ทุกปี" อยู่ (ปุ่มถูกซ่อนแล้ว แต่กันไว้อีกชั้นเผื่อเรียกผ่านทางอื่น)
@@ -789,7 +782,7 @@ function onCustomerSelect() {
 }
 
 function updateInvoiceNoPreview() {
-  var dateVal = document.getElementById('modalInvoiceDate').value;
+  var dateVal = syyParseThaiDate(document.getElementById('modalInvoiceDate').value);
   if (!dateVal || editingDocId) return;
   var d = new Date(dateVal + 'T00:00:00');
   if (isNaN(d.getTime())) return;
@@ -915,7 +908,7 @@ function renderRows() {
   if(documentPager)documentPager.render();
   renderTaxHeader();
   var rows = XLF.apply('tax', invoicesCache, [
-    { col: 'invoiceNo' }, { col: 'invoiceDate' }, { col: 'buyerName' }, { col: 'buyerTaxId' },
+    { col: 'invoiceNo' }, { col: 'invoiceDate', type: 'date' }, { col: 'buyerName' }, { col: 'buyerTaxId' },
     { col: 'subtotal', type: 'number' }, { col: 'vatAmount', type: 'number' }, { col: 'grandTotal', type: 'number' }
   ]);
 
@@ -1114,7 +1107,7 @@ function validateForm() {
   clearAllErrors();
   var ok = true;
 
-  var dateVal = document.getElementById('modalInvoiceDate').value;
+  var dateVal = syyParseThaiDate(document.getElementById('modalInvoiceDate').value);
   if (!dateVal) { showFieldError('modalInvoiceDate'); ok = false; }
 
   var nameVal = document.getElementById('modalBuyerName').value.trim();
@@ -1177,7 +1170,7 @@ function openAddModal(discard) {
   invoiceRequestId = "";
   document.getElementById('modalDocId').value = '';
   document.getElementById('modalInvoiceNo').value = '';
-  document.getElementById('modalInvoiceDate').value = businessDate();
+  syySetDateInput(document.getElementById('modalInvoiceDate'),businessDate());
   document.getElementById('modalCustomerSelect').value = '';
   document.getElementById('modalBuyerName').value = '';
   document.getElementById('modalBuyerAddress').value = '';
@@ -1204,7 +1197,7 @@ function openEditModal(docId,discard) {
   editingInvoiceVersion = item.updateTime || "";
   document.getElementById('modalDocId').value = item.id;
   document.getElementById('modalInvoiceNo').value = item.invoiceNo || '';
-  document.getElementById('modalInvoiceDate').value = item.invoiceDate || '';
+  syySetDateInput(document.getElementById('modalInvoiceDate'),item.invoiceDate || '');
   document.getElementById('modalCustomerSelect').value = '';
   document.getElementById('modalBuyerName').value = item.buyerName || '';
   document.getElementById('modalBuyerAddress').value = item.buyerAddress || '';
@@ -1247,7 +1240,7 @@ function handleSubmit() {
   var payload = {
     docId        : editingDocId || null,
     expectedUpdateTime: editingInvoiceVersion,
-    invoiceDate  : document.getElementById('modalInvoiceDate').value,
+    invoiceDate  : syyParseThaiDate(document.getElementById('modalInvoiceDate').value),
     buyerName    : document.getElementById('modalBuyerName').value.trim(),
     buyerAddress : document.getElementById('modalBuyerAddress').value.trim(),
     buyerTaxId   : document.getElementById('modalBuyerTaxId').value.trim(),
@@ -1343,7 +1336,7 @@ function buildA4Page(item, pageItems, pageNo, totalPages, isLastPage,offset) {
       '</div>' +
       '<div class="print-no-box">เลขที่ ' + esc(item.invoiceNo) + '</div>' +
     '</div>' +
-    '<div class="print-meta-row">วันที่ ' + esc(thaiDateLong(item.invoiceDate)) + '</div>' +
+    '<div class="print-meta-row">วันที่ ' + esc(thDate(item.invoiceDate)) + '</div>' +
     '<div class="print-parties">' +
       '<div class="row"><b>นามผู้ซื้อ</b><span>' + esc(item.buyerName || '—')+(item.buyerBranch&&item.buyerBranch!=='ไม่ระบุ'?' ('+esc(item.buyerBranch)+')':'') + '</span>' +
         '<span style="margin-left:auto;"><b>เลขประจำตัวผู้เสียภาษี</b> ' + esc(item.buyerTaxId || '—') + '</span></div>' +
@@ -1647,7 +1640,7 @@ function renderDrillList(title, summaryHtml, list) {
       return '<tr>' +
         '<td style="text-align:center; color:#94a3b8;">' + (i + 1) + '</td>' +
         '<td style="font-family:monospace; font-weight:600;">' + esc(it.invoiceNo) + '</td>' +
-        '<td>' + esc(fmtDateShort(it.invoiceDate)) + '</td>' +
+        '<td>' + esc(thDate(it.invoiceDate)) + '</td>' +
         '<td>' + esc(it.buyerName || '-') + '</td>' +
         '<td style="text-align:right; font-family:monospace;">' + fmtMoney(it.grandTotal || 0) + '</td>' +
         '<td style="text-align:center;"><button type="button" class="btn-icon-sm" data-syy-action="invoice" data-syy-id="' + esc(it.id) + '" title="ดู/พิมพ์">🔍</button></td>' +
@@ -1663,12 +1656,6 @@ function renderDrillList(title, summaryHtml, list) {
 
 function closeDrillModal() {
   closeModal('drillModal');
-}
-
-function fmtDateShort(dateStr) {
-  var d = new Date((dateStr || '') + 'T00:00:00');
-  if (isNaN(d.getTime())) return dateStr || '-';
-  return d.getDate() + ' ' + THAI_MONTHS_SHORT[d.getMonth()] + ' ' + (d.getFullYear() + 543);
 }
 
 // 1) คลิกการ์ด "จำนวนใบกำกับภาษี" → รายการใบทั้งหมดในปีนั้น

@@ -614,15 +614,6 @@ function loadActivityLog() {
   }
 }
 
-function fmtLogTime(iso) {
-  var d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
-  var months = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
-  var hh = String(d.getHours()).padStart(2, '0');
-  var mm = String(d.getMinutes()).padStart(2, '0');
-  return d.getDate() + ' ' + months[d.getMonth()] + ' ' + (d.getFullYear() + 543) + ' ' + hh + ':' + mm;
-}
-
 function renderLogTable() {
   var filter = document.getElementById('logActionFilter').value;
   var rows = filter ? activityLogCache.filter(function(r) { return r.action === filter; }) : activityLogCache;
@@ -635,7 +626,7 @@ function renderLogTable() {
 
   tbody.innerHTML = rows.map(function (r) {
     return '<tr>' +
-      '<td style="white-space:nowrap;">' + esc(fmtLogTime(r.timestamp)) + '</td>' +
+      '<td style="white-space:nowrap;">' + esc(thDate(r.timestamp,true)) + '</td>' +
       '<td>' + esc(r.username) + '</td>' +
       '<td><span class="action-chip ' + esc(r.action) + '">' + esc(ACTION_LABEL[r.action] || r.action) + '</span></td>' +
       '<td>' + esc(r.label) + '</td>' +

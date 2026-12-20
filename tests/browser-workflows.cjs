@@ -248,14 +248,14 @@ async function main() {
     assert.equal(store.value(key,'Has_Image'),false);assert.equal(store.docs.has('Product_Images/'+id),false);
   });
 
-  await check('POS: keyboard scan, typed quantity and reference, confirmation and posted movement',async()=>{
+  await check('POS: keyboard scan, typed quantity and note, confirmation and posted movement',async()=>{
     await open('stockissue');
     await page.waitForFunction(()=>products.some(p=>p.productCode==='P001'));
     await fill({searchInput:'100001'});
     await page.locator('#searchInput').press('Enter');
     const qty=page.locator('#basketLines input[type=number]').first();
     await qty.fill('2');await qty.press('Tab');
-    await fill({inpRefNo:'UAT-POS-001'});
+    await fill({inpNote:'UAT-POS-001'});
     assert.match(await page.locator('#basketLines .price-locked').innerText(),/119\.75/);
     await click('#btnConfirm');
     await confirm();
@@ -275,7 +275,7 @@ async function main() {
     api.clearCollectionCache_('Master_Products');
     await open('stockissue');
     await page.waitForFunction(()=>products.some(p=>p.productCode==='P-FRACTION'));
-    await fill({searchInput:'900001',inpRefNo:'UAT-FRACTION'});
+    await fill({searchInput:'900001',inpNote:'UAT-FRACTION'});
     await page.locator('#searchInput').press('Enter');
     assert.equal(await page.locator('#basketLines input[type=number]').inputValue(),'0.3');
     await click('#btnConfirm');
@@ -404,7 +404,7 @@ async function main() {
   await check('POS requires a second confirmation after a price change and opens the draft at the committed price',async()=>{
     await open('stockissue');
     await page.waitForFunction(()=>products.some(p=>p.productCode==='P001'));
-    await fill({searchInput:'100001',inpRefNo:'UAT-PRICE-RACE'});
+    await fill({searchInput:'100001',inpNote:'UAT-PRICE-RACE'});
     await page.locator('#searchInput').press('Enter');
     const displayed=await page.locator('#basketLines .price-locked').innerText();
     await page.evaluate(()=>{
@@ -431,7 +431,7 @@ async function main() {
     await page.getByRole('button',{name:'ตัดสต๊อก + เปิดร่างใบกำกับ',exact:true}).click();
     await confirm();
     await page.waitForFunction(()=>Array.isArray(window.uatInvoiceDraft));
-    const movement=findDoc('Stock_Movements','Ref_No','UAT-PRICE-RACE');
+    const movement=findDoc('Stock_Movements','Note','UAT-PRICE-RACE');
     const invoiceDraftPrice=await page.evaluate(()=>window.uatInvoiceDraft?.[0]?.unitPrice ?? null);
     assert(movement);
     assert.equal(invoiceDraftPrice,135.25);
@@ -468,7 +468,7 @@ async function main() {
   });
 
   await check('Stock history: Admin edits a posted POS bill, previews totals, then cancels it',async()=>{
-    const movement=findDoc('Stock_Movements','Ref_No','UAT-POS-001');
+    const movement=findDoc('Stock_Movements','Note','UAT-POS-001');
     assert(movement);
     const bill=store.value(movement,'Bill_No'), stock=store.value('Master_Products/P001','Current_Stock');
     await open('stockissue','admin');

@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const {setup,plain,reply}=require('./support/services.cjs');
-function presentation(){const source=fs.readFileSync('Shared.html','utf8'),c=vm.createContext({Intl,Date,console,esc:value=>String(value||'')});vm.runInContext(source.slice(source.indexOf('/* Bill labels'),source.indexOf('var TH_MONTHS=')),c);return c;}
+function presentation(){const source=fs.readFileSync('Shared.html','utf8'),c=vm.createContext({Intl,Date,console,esc:value=>String(value||'')});const segment=(from,to)=>source.slice(source.indexOf(from),source.indexOf(to));vm.runInContext(segment('function businessDate(', 'var syyFreshState=')+segment('/* Bill labels','syyOnReady(function(){syyMountDateInputs(document);});'),c);return c;}
 const original=[{id:'B-1',docNo:'B',billNo:'SI-20261028-0003',type:'OUT',timestamp:'2026-10-28T17:01:00Z',user:'saved-user',productCode:'P1',qty:5,unitPrice:200,costPrice:100,hasUnitPrice:true,hasCostPrice:true}];
 test('correction estimates preserve recorded zero prices and use exact stock deltas',()=>{
  const c=presentation(),math=setup().c,products=[{productCode:'P1',currentStock:12,costPrice:999},{productCode:'P2',currentStock:0.1,costPrice:999}];
@@ -28,9 +28,18 @@ test('local edits reject altered prices, new SKUs, duplicate lines, missing quan
  assert.equal(estimate(original,[line,line],[],'replace').valid,false);
  assert.equal(estimate([],[],[],'cancel').oldSell,null);
 });
+test('Buddhist dates round-trip valid leap days, reject impossible days and format Bangkok timestamps',()=>{
+ const c=presentation();
+ assert.equal(c.thDate('2024-02-29'),'29/02/2567');
+ assert.equal(c.syyParseThaiDate('29/02/2567'),'2024-02-29');
+ assert.equal(c.syyParseThaiDate('๒๙๐๒๒๕๖๗'),'2024-02-29');
+ assert.equal(c.syyParseThaiDate('29/02/2568'),'');
+ assert.equal(c.syyParseThaiDate('31/04/2569'),'');
+ assert.equal(c.thDate('2026-12-31T17:00:00Z',true),'01/01/2570 00:00');
+});
 test('bill presentation keeps internal identity, legacy labels, real actors and Thai dates without fabricating SI numbers',()=>{
  const c=presentation(),g=c.syyGroupBillRows([original[0],{...original[0],id:'B-2',qty:1,user:'another-user'}],{B:true})[0];assert.equal(g.items,2);assert.equal(g.amtSell,1200);assert.equal(g.user,'หลายผู้ทำรายการ');assert.equal(g.consistent,false);assert.equal(g.complete,true);
- assert.equal(c.syyBillLabel({docNo:'SI-uuid-legacy'}),'SI-uuid-legacy');assert.equal(c.syyBillLabel(original[0]),'SI-20261028-0003');assert.match(c.syyBillDate(original[0].timestamp),/29/);assert.match(c.syyBillDate(original[0].timestamp),/00:01/);
+ assert.equal(c.syyBillLabel({docNo:'SI-uuid-legacy'}),'SI-uuid-legacy');assert.equal(c.syyBillLabel(original[0]),'SI-20261028-0003');assert.equal(c.syyBillDate(original[0].timestamp),'29/10/2569 00:01 น.');
  assert.equal(c.syyGroupBillRows([{...original[0],hasUnitPrice:false,unitPrice:0}],{B:false})[0].knownSell,false);
  assert.equal(c.syyGroupBillRows([{...original[0],unitPrice:0}],{B:true})[0].knownSell,true);
  assert.equal(c.syyBillDate(null),'ไม่ระบุวันเวลา');assert.equal(c.syyBillDate(''),'ไม่ระบุวันเวลา');assert.equal(c.syyGroupBillRows([{...original[0],unitPrice:1e308,qty:2}],{B:true})[0].knownSell,false);

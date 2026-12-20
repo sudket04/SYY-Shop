@@ -32,6 +32,19 @@ test('5 to 3 correction uses current stock, atomically preserves original values
  assert.equal(s.value('Stock_Movements/'+r.replacementDocNo+'-1','Cost_Price'),100);assert.equal(s.value('Stock_Movements/SC_correction-request-0001-1','Type'),'OUT');assert.equal(s.value('Stock_Movements/SC_correction-request-0001-1','Qty'),-5);assert.equal(s.commits.length,2);
  assert.equal(s.c.correctStockIssue_(d,'admin').replayed,true);assert.equal(s.value('Master_Products/P1','Current_Stock'),14);assert.equal(s.commits.length,2);
 });
+test('editing notes with the reference field removed leaves each recorded reference intact',()=>{
+ const s=fixture(),prefix='Stock_Movements/'+s.sale.docNo;
+ const first=s.docs.get(prefix+'-1');
+ first.fields.Ref_No={stringValue:'LEGACY-A'};
+ s.put(prefix+'-2',{Doc_No:s.sale.docNo,Bill_No:s.sale.billNo,Type:'OUT',Reason:'ขายหน้าร้าน',Qty:1,Product_Code:'P1',Unit_Price:200,Cost_Price:100,Ref_No:'LEGACY-B'});
+ const input=draft(s,{action:'amend'});
+ delete input.refNo;
+ const result=s.c.correctStockIssue_(preview(s,input),'admin');
+ assert.equal(result.success,true,result.message);
+ assert.equal(s.value(prefix+'-1','Ref_No'),'LEGACY-A');
+ assert.equal(s.value(prefix+'-2','Ref_No'),'LEGACY-B');
+ assert.equal(s.value(prefix+'-1','Note'),'corrected');
+});
 test('cancel returns stock once and cannot cancel the original again under a new request',()=>{
  const s=fixture(),d=preview(s,draft(s,{action:'cancel',items:[]})),r=s.c.correctStockIssue_(d,'admin');assert.equal(r.success,true,r.message);assert.equal(s.value('Master_Products/P1','Current_Stock'),10);
  assert.equal(s.c.correctStockIssue_(d,'admin').replayed,true);assert.throws(()=>preview(s,draft(s,{action:'cancel',requestId:'new-cancel-0002',revision:1,items:[]})));assert.equal(s.commits.length,2);

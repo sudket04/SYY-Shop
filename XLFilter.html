@@ -26,6 +26,11 @@ var XLF = (function () {
     return sample.every(function(v){return !isNaN(parseFloat(v)) && isFinite(v);}) ? 'number' : 'text';
   }
   function keyOf(v){ return (v==null || v==='') ? '(ว่าง)' : String(v); }
+  function valueLabel(value,type){
+    if(type!=='date'||typeof thDate!=='function')return String(value);
+    var match=/^(\d{4}-\d{2}-\d{2})( \d{2}:\d{2})?$/.exec(value);
+    return match?thDate(match[1])+(match[2]||''):String(value);
+  }
   function compareVals(a,b,type,asc){
     var va,vb;
     if(type==='number'){ va=parseFloat(a)||0; vb=parseFloat(b)||0; }
@@ -72,7 +77,7 @@ var XLF = (function () {
     var st=ensure(key),out=[];
     Object.keys(st.filters).forEach(function(c){
       if(!st.filters[c] || !st.filters[c].size) return;
-      var vals=Array.from(st.filters[c]);
+      var vals=Array.from(st.filters[c],function(v){return valueLabel(v,st.colType[c]);});
       var preview=vals.length>2 ? vals.slice(0,2).join(', ')+' +'+(vals.length-2) : vals.join(', ');
       out.push(((labels&&labels[c])||c)+': '+preview);
     });
@@ -128,8 +133,8 @@ var XLF = (function () {
     pop.className='xlf-popover';
     pop.dataset.col=col; pop.dataset.key=key;
     pop.innerHTML=
-      '<button type="button" class="xlf-sort-btn" data-dir="asc">▲ '+(numeric?'เรียงน้อย → มาก':'เรียง ก → ฮ')+'</button>'+
-      '<button type="button" class="xlf-sort-btn" data-dir="desc">▼ '+(numeric?'เรียงมาก → น้อย':'เรียง ฮ → ก')+'</button>'+
+      '<button type="button" class="xlf-sort-btn" data-dir="asc">▲ '+(type==='date'?'เก่าสุด → ล่าสุด':numeric?'เรียงน้อย → มาก':'เรียง ก → ฮ')+'</button>'+
+      '<button type="button" class="xlf-sort-btn" data-dir="desc">▼ '+(type==='date'?'ล่าสุด → เก่าสุด':numeric?'เรียงมาก → น้อย':'เรียง ฮ → ก')+'</button>'+
       '<div class="xlf-divider"></div>'+
       '<input type="text" class="xlf-search" placeholder="ค้นหาค่า...">'+
       '<div class="xlf-selectall-row"><label><input type="checkbox" class="xlf-check-all" checked> เลือกทั้งหมด</label></div>'+
@@ -146,7 +151,7 @@ var XLF = (function () {
 
     function visibleValues(){
       var ft=searchEl.value.trim().toLowerCase();
-      return ft ? allValues.filter(function(v){return String(v).toLowerCase().indexOf(ft)>-1;}) : allValues;
+      return ft ? allValues.filter(function(v){return valueLabel(v,type).toLowerCase().indexOf(ft)>-1;}) : allValues;
     }
     var valueLimit=200;
     function renderList(){
@@ -157,7 +162,7 @@ var XLF = (function () {
         var row=document.createElement('label'); row.className='xlf-item';
         var cb=document.createElement('input'); cb.type='checkbox'; cb.checked=checkedSet.has(v);
         cb.addEventListener('change',function(){ if(cb.checked) checkedSet.add(v); else checkedSet.delete(v); syncCheckAll(); });
-        var sp=document.createElement('span'); sp.textContent=v;
+        var sp=document.createElement('span'); sp.textContent=valueLabel(v,type);
         row.appendChild(cb); row.appendChild(sp); listEl.appendChild(row);
       });
       if(vis.length>valueLimit){var more=document.createElement('button');more.type='button';more.className='xlf-sort-btn';more.textContent='แสดงเพิ่ม ('+valueLimit+' / '+vis.length+')';more.onclick=function(){valueLimit+=200;renderList();};listEl.appendChild(more);}

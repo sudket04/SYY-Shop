@@ -114,8 +114,8 @@
   .basket-head b{font-size:15px;font-weight:600}
   .basket-body{padding:14px 16px;display:flex;flex-direction:column;gap:12px}
   #issueDating{border:0;padding:0;margin:0;min-width:0}
-  .issue-modes,.issue-shortcuts{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-  .issue-modes label,.issue-shortcuts button{display:inline-flex;align-items:center;gap:6px;padding:7px 10px;cursor:pointer;border:1px solid var(--line);border-radius:8px;background:white;color:#475569;font:inherit;font-size:13px}
+  .issue-modes{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+  .issue-modes label{display:inline-flex;align-items:center;gap:6px;padding:7px 10px;cursor:pointer;border:1px solid var(--line);border-radius:8px;background:white;color:#475569;font:inherit;font-size:13px}
   .issue-modes label:has(:checked){color:var(--primary);background:var(--primary-soft);border-color:var(--primary);font-weight:600}
   .issue-modes label:has(#issuePast:checked),#pastFields{background:#fff7ed;border:1px solid #fdba74;color:#92400e}
   .issue-modes input{width:16px;height:16px;margin:0;accent-color:var(--primary)}
@@ -124,8 +124,6 @@
   #pastFields{padding:12px;border-radius:10px;margin-top:8px;font-size:13px}
   #pastFields label{display:block;margin:8px 0 4px;font-weight:600}
   #pastFields input{width:100%;min-width:0;box-sizing:border-box}
-  .issue-shortcuts{margin-top:6px}
-  .issue-shortcuts button:hover{border-color:#b45309;color:#92400e}
   #btnConfirm.past:not(:disabled){background:#a33e0a}
   #btnConfirm.past:not(:disabled):hover{background:#873309}
   .b-line{border-bottom:1px solid var(--line-soft);padding-bottom:12px}
@@ -239,13 +237,8 @@
               </div>
               <div id="pastFields" hidden>
                 <strong id="pastNotice" role="status"></strong>
-                <label for="issueDay">วันที่ทำรายการ *</label>
-                <input class="form-control" type="date" id="issueDay" oninput="renderIssueDate()" aria-describedby="pastNotice">
-                <div class="issue-shortcuts">
-                  <button type="button" onclick="chooseIssueDay(1)">เมื่อวาน</button>
-                  <button type="button" onclick="chooseIssueDay(2)">2 วันก่อน</button>
-                  <button type="button" onclick="chooseIssueDay(7)">7 วันก่อน</button>
-                </div>
+                <label for="issueDay">วันที่ทำรายการ (พ.ศ.) *</label>
+                <input class="form-control" type="text" id="issueDay" data-syy-date inputmode="numeric" placeholder="วว/ดด/ปปปป" maxlength="10" oninput="renderIssueDate()" aria-describedby="pastNotice">
                 <label for="pastReason">สาเหตุที่บันทึกย้อนหลัง *</label>
                 <input class="form-control" type="text" id="pastReason" list="pastReasons" maxlength="200" placeholder="เลือกหรือพิมพ์สาเหตุ">
                 <datalist id="pastReasons"><option value="ลืมบันทึกรายการ"></option><option value="ระบบขัดข้อง"></option><option value="ได้รับเอกสารล่าช้า"></option></datalist>
@@ -253,7 +246,7 @@
             </fieldset>
             <div id="basketLines"><div class="empty-box" style="padding:22px 8px">ยังไม่มีรายการ — ค้นหาสินค้าแล้วกด “+ เพิ่มสินค้า”</div></div>
 
-            <div class="section-label">เหตุผลและเอกสารอ้างอิง</div>
+            <div class="section-label">เหตุผลและหมายเหตุ</div>
             <div class="form-grid">
               <div class="form-group">
                 <label>เหตุผลที่ตัด *</label>
@@ -267,10 +260,6 @@
                 </select>
               </div>
               <div class="form-group">
-                <label>เลขที่อ้างอิง</label>
-                <input type="text" id="inpRefNo" class="form-control" placeholder="บิล / ทะเบียนรถ">
-              </div>
-              <div class="form-group full">
                 <label>ลูกค้า / หมายเหตุ</label>
                 <input type="text" id="inpNote" class="form-control" placeholder="ไม่บังคับ">
               </div>
@@ -305,7 +294,7 @@
         <div class="toolbar">
           <div class="search">
             <span class="ico" aria-hidden="true">⌕</span>
-            <input type="search" id="mvSearchInput" class="input" aria-label="ค้นหาประวัติเข้า-ออกสินค้า" placeholder="ค้นหาเลขบิล / สินค้า / เหตุผล / อ้างอิง / ผู้ทำรายการ" oninput="searchMovements()" autocomplete="off">
+            <input type="search" id="mvSearchInput" class="input" aria-label="ค้นหาประวัติเข้า-ออกสินค้า" placeholder="ค้นหาเลขบิล / สินค้า / เหตุผล / ผู้ทำรายการ" oninput="searchMovements()" autocomplete="off">
           </div>
           <span class="count" id="mvCount"></span>
         </div>
@@ -471,12 +460,13 @@
       if(!next.length)return;
       restoreIssueDate({});
       basket=next;issueRetry=null;clearRememberedIssue();pendingQuoteId=d.quoteId||null;if(d.reason)document.getElementById('inpReason').value=d.reason;
-      document.getElementById('inpRefNo').value=d.refNo||'';document.getElementById('inpNote').value=d.note||'';
+      document.getElementById('inpNote').value=d.note||'';
       switchTab('issue');renderBasket();swySuccess('ดึงรายการจากใบเสนอราคาแล้ว','ตรวจสอบจำนวนและราคาก่อนยืนยัน');
     } finally {prefillBusy=false;}
   }
 
   document.addEventListener('keydown', function (e) {
+    if(e.target.closest?.('.syy-date-picker'))return;
     if(document.getElementById('movementDetailModal').classList.contains('active')){
       if(e.key==='Escape'){e.preventDefault();closeMovementDetail();}
       return;
@@ -885,12 +875,11 @@
 
   function clearBasket(discard) {
     if(issueBusy||issueUncertain())return;
-    if (!basket.length&&!document.getElementById('inpRefNo').value&&!document.getElementById('inpNote').value&&!document.getElementById('issuePast').checked) return;
+    if (!basket.length&&!document.getElementById('inpNote').value&&!document.getElementById('issuePast').checked) return;
     if(!discard&&syyGuardDraft(function(){clearBasket(true);},'stockissue'))return;
     restoreIssueDate({});
     basket = [];
     pendingQuoteId = null;
-    document.getElementById('inpRefNo').value = '';
     document.getElementById('inpNote').value  = '';
     renderBasket();syyDraftClean('stockissue');
     focusScanInput();
@@ -957,21 +946,18 @@
   function renderIssueDate(){
     var today=businessDate(), past=document.getElementById('issuePast').checked;
     var day=document.getElementById('issueDay'), limit=USER_ROLE==='admin'?90:7;
-    day.min=addCalendarDays(today,-limit);
-    day.max=addCalendarDays(today,-1);
+    day.dataset.minDate=addCalendarDays(today,-limit);
+    day.dataset.maxDate=addCalendarDays(today,-1);
     day.required=document.getElementById('pastReason').required=past;
     document.getElementById('pastFields').hidden=!past;
     document.getElementById('issueTodayLabel').textContent=past?'สูงสุด '+limit+' วัน':'วันนี้ '+syyBusinessDayLabel(today);
-    var days=(Date.parse(today)-Date.parse(day.value))/86400000;
+    var selected=syyParseThaiDate(day.value);
+    var days=(Date.parse(today)-Date.parse(selected))/86400000;
     document.getElementById('pastNotice').textContent=days>=1&&days<=limit?
-      'ย้อนหลัง '+days+' วัน · '+syyBusinessDayLabel(day.value):'เลือกวันที่ก่อนวันนี้ไม่เกิน '+limit+' วัน';
+      'ย้อนหลัง '+days+' วัน · '+thDate(selected):'เลือกวันที่ก่อนวันนี้ไม่เกิน '+limit+' วัน';
     var btn=document.getElementById('btnConfirm');
     btn.classList.toggle('past',past);
     if(!issueBusy)btn.textContent=past?'ยืนยันตัดสต๊อกย้อนหลัง (F4)':'💾 ยืนยันตัดสต๊อก (F4)';
-  }
-  function chooseIssueDay(days){
-    document.getElementById('issueDay').value=addCalendarDays(businessDate(),-days);
-    renderIssueDate();
   }
   function captureIssueDate(){
     return document.getElementById('issuePast').checked ? {
@@ -981,7 +967,9 @@
   }
   function restoreIssueDate(data){
     document.getElementById(data.businessDate!==undefined?'issuePast':'issueNormal').checked=true;
-    document.getElementById('issueDay').value=data.businessDate||'';
+    var input=document.getElementById('issueDay');
+    if(/^\d{4}-\d{2}-\d{2}$/.test(data.businessDate||''))syySetDateInput(input,data.businessDate);
+    else{input.value=data.businessDate||'';input.setCustomValidity('');}
     document.getElementById('pastReason').value=data.backdateReason||'';
     renderIssueDate();
   }
@@ -991,14 +979,14 @@
   function rememberIssue(){try{sessionStorage.setItem(issueStorageKey,JSON.stringify({request:issueRetry,basket:basket,role:USER_ROLE}));}catch(e){}}
   function clearRememberedIssue(){try{sessionStorage.removeItem(issueStorageKey);}catch(e){}}
   function issueUncertain(){return !!(issueRetry&&issueRetry.uncertain);}
-  function lockIssueInputs(locked){['inpReason','inpRefNo','inpNote','issueDating'].forEach(function(id){document.getElementById(id).disabled=locked;});}
+  function lockIssueInputs(locked){['inpReason','inpNote','issueDating'].forEach(function(id){document.getElementById(id).disabled=locked;});}
   function restorePendingIssue(){
     try{var raw=sessionStorage.getItem(issueStorageKey);if(!raw)return;var saved=JSON.parse(raw);
       if(!['staff','admin'].includes(USER_ROLE)||(saved.role&&saved.role!==USER_ROLE)){toast('รายการสต๊อกที่รอยืนยันผลต้องตรวจด้วยสิทธิ์เดิม กรุณาติดต่อผู้ดูแล','warn');return;}
       if(!saved.request||!saved.request.payload||!Array.isArray(saved.basket))return;
       issueRetry=saved.request;issueRetry.uncertain=true;basket=saved.basket;
       restoreIssueDate(issueRetry.payload);
-      document.getElementById('inpReason').value=issueRetry.payload.reason;document.getElementById('inpRefNo').value=issueRetry.payload.refNo;document.getElementById('inpNote').value=issueRetry.payload.note;pendingQuoteId=issueRetry.payload.quoteId;
+      document.getElementById('inpReason').value=issueRetry.payload.reason;document.getElementById('inpNote').value=issueRetry.payload.note;pendingQuoteId=issueRetry.payload.quoteId;
       lockIssueInputs(true);renderBasket();toast('มีรายการที่ยังไม่ยืนยันผล กดยืนยันเพื่อตรวจสอบรายการเดิม','warn');
     }catch(e){clearRememberedIssue();}
   }
@@ -1009,7 +997,6 @@
 
     var payload = {
       reason  : document.getElementById('inpReason').value,
-      refNo   : document.getElementById('inpRefNo').value.trim(),
       note    : document.getElementById('inpNote').value.trim(),
       quoteId : pendingQuoteId || null, // server ใช้ตรวจสอบใบเสนอราคาจริงเพื่ออนุญาตราคาที่เสนอไปแทนราคา Master Product
       items   : basket.map(function (b) {
@@ -1021,7 +1008,8 @@
       renderIssueDate();
       var dating=captureIssueDate();
       if(dating.businessDate!==undefined){
-        if(!document.getElementById('issueDay').reportValidity())return;
+        dating.businessDate=syyReadDateInput(document.getElementById('issueDay'),true);
+        if(!dating.businessDate)return;
         dating.backdateReason=dating.backdateReason.trim();
         if(!dating.backdateReason){document.getElementById('pastReason').focus();swyWarning('กรุณาระบุสาเหตุที่บันทึกย้อนหลัง','เลือกหรือพิมพ์สาเหตุก่อนยืนยัน');return;}
         Object.assign(payload,dating);
@@ -1050,7 +1038,7 @@
     swyConfirm({
       icon: payload.businessDate?'warning':'question',
       title: payload.businessDate?'ยืนยันตัดสต๊อกย้อนหลัง?':'ยืนยันตัดสต๊อก?',
-      html: listHtml + '<br><b>ยอดรวม ' + esc(money(total)) + '</b><br><br>เหตุผล: <b>' + esc(payload.reason) + '</b>' + (payload.refNo ? '<br>อ้างอิง: ' + esc(payload.refNo) : ''),
+      html: listHtml + '<br><b>ยอดรวม ' + esc(money(total)) + '</b><br><br>เหตุผล: <b>' + esc(payload.reason) + '</b>',
       confirmText: payload.businessDate?'ตัดย้อนหลัง '+syyBusinessDayLabel(payload.businessDate):'ตัดสต๊อก'
     }).then(function (ok) {
       if (!ok) { issueBusy = false; focusScanInput(); return; }
@@ -1079,11 +1067,10 @@
             var invoiceItems = savedLines.map(function (line) {
               return { name:line.productName, qty:line.qty, unit:'ชิ้น', unitPrice:line.unitPrice };
             });
-            try { syyPostParent({ action: 'OPEN_TAX_INVOICE', items: invoiceItems, note: payload.refNo }); } catch (e) {}
+            try { syyPostParent({ action: 'OPEN_TAX_INVOICE', items: invoiceItems }); } catch (e) {}
           } else if (alsoInvoice) toast('กรุณาเปิดประวัติบิลเพื่อตรวจข้อมูลก่อนออกใบกำกับ','warn');
           pendingQuoteId = null;
           basket = [];
-          document.getElementById('inpRefNo').value = '';
           document.getElementById('inpNote').value  = '';
           renderBasket();syyDraftClean('stockissue');
           var currentStocks=res.productStocks || (res.results||[]).map(function(r){return {productCode:r.productCode,currentStock:r.after};});
@@ -1137,7 +1124,7 @@
   /* ═══ ประวัติเข้า-ออก ═══ */
   var movementColumns=[
     {col:'billLabel',label:'เลขบิล',type:'text'},
-    {col:'dateKey',label:'วันที่–เวลา',type:'text'},
+    {col:'dateKey',label:'วันที่–เวลา',type:'date'},
     {col:'typeLabel',label:'ประเภท',type:'text'},
     {col:'amount',label:'มูลค่า',type:'number',className:'text-right'},
     {col:'reasonLabel',label:'เหตุผล',type:'text'}
@@ -1218,15 +1205,13 @@
     function failed(err){if(generation!==mvPage.generation)return;mvPage.busy=false;mvPage.error='โหลดประวัติยังไม่ครบ: '+syyErrorMessage(err)+(movements.length?' · แสดงข้อมูลที่โหลดสำเร็จ':'');renderMovements();}
   }
 
-  function fmtTime(iso){return syyBillDate(iso);}
-
   var movementBillCompleteness=Object.create(null),mvViewPage=1,mvViewSignature='';
   function movementBillRows(rows,completeness){
     var query=movementQuery();
     return syyGroupBillRows(rows||movements,completeness||movementBillCompleteness).filter(function(group){
       if(postingFilter!=='all' && (postingFilter==='past')!==!!group.businessDate)return false;
       return (mvFilter==='all'||group.type===mvFilter)&&(!query||group.rows.some(function(row){
-        return [row.billNo,row.docNo,row.productName,row.productCode,row.reason,row.refNo,row.user,row.note,row.businessDate,row.backdateReason].map(function(v){return String(v||'').toLowerCase();}).join(' | ').includes(query);
+        return [row.billNo,row.docNo,row.productName,row.productCode,row.reason,row.user,row.note,thDate(row.businessDate||row.timestamp),row.backdateReason].map(function(v){return String(v||'').toLowerCase();}).join(' | ').includes(query);
       }));
     }).sort(function(a,b){return (Number(b.ts)||0)-(Number(a.ts)||0)||a.key.localeCompare(b.key);}).map(function(group){
       var incoming=group.type==='IN',known=incoming?group.knownCost:group.knownSell;
@@ -1360,8 +1345,8 @@
     return groups.length===1&&groups[0].consistent&&data.movements.every(function(m){return m.type==='OUT'&&m.hasQty!==false&&Number.isFinite(Number(m.qty))&&Number(m.qty)>0&&!m.reversal&&(!m.issueStatus||m.issueStatus==='active');});
   }
   function renderMovementDetail(data){
-    correctionSource=data;document.getElementById('movementDetailBody').innerHTML=syyMovementDetailHtml(data,fmtTime);
-    if(canCorrectIssue(data))document.getElementById('movementDetailBody').insertAdjacentHTML('beforeend','<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px"><button type="button" class="btn btn-primary" onclick="openIssueCorrection(\'replace\')">แก้ไขรายการสินค้า</button><button type="button" class="btn btn-ghost" onclick="openIssueCorrection(\'amend\')">แก้หมายเหตุ / เลขอ้างอิง</button><button type="button" class="btn btn-danger" onclick="openIssueCorrection(\'cancel\')">ยกเลิกบิล</button></div><p class="text-muted">การแก้จำนวนหรือลบรายการจะออกบิลทดแทน พร้อมเก็บบิลเดิมและประวัติ</p>');
+    correctionSource=data;document.getElementById('movementDetailBody').innerHTML=syyMovementDetailHtml(data,true);
+    if(canCorrectIssue(data))document.getElementById('movementDetailBody').insertAdjacentHTML('beforeend','<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px"><button type="button" class="btn btn-primary" onclick="openIssueCorrection(\'replace\')">แก้ไขรายการสินค้า</button><button type="button" class="btn btn-ghost" onclick="openIssueCorrection(\'amend\')">แก้หมายเหตุ</button><button type="button" class="btn btn-danger" onclick="openIssueCorrection(\'cancel\')">ยกเลิกบิล</button></div><p class="text-muted">การแก้จำนวนหรือลบรายการจะออกบิลทดแทน พร้อมเก็บบิลเดิมและประวัติ</p>');
     if(movementDetailAction){var action=movementDetailAction;movementDetailAction='';if(canCorrectIssue(data))openIssueCorrection(action);else toast('รายการนี้เปิดดูได้ แต่ไม่สามารถแก้ไขหรือยกเลิกได้','warn');}
   }
   function correctionModal(){
@@ -1377,7 +1362,7 @@
       '</section><section class="correction-side">',
       '<div id="correctionTotals" class="totals"><div class="row"><span>จำนวนใหม่</span><b id="correctionSumQty">—</b></div><div class="row"><span>ต้นทุนตามบิล</span><b id="correctionSumCost">—</b></div><div class="row"><span>กำไรขั้นต้น</span><b id="correctionSumProfit">—</b></div><div class="row"><span>ยอดเดิม</span><b id="correctionOldSell">—</b></div><div class="row"><span>ผลต่าง</span><b id="correctionDifference">—</b></div><div class="grand"><span>ยอดใหม่</span><span id="correctionSumSell">—</span></div></div>',
       '<div id="correctionStockEstimate" class="preview-box" hidden></div>',
-      '<div id="correctionMetadata" hidden><div class="form-group"><label for="correctionRef">เลขอ้างอิง</label><input class="input" id="correctionRef" maxlength="500"></div>',
+      '<div id="correctionMetadata" hidden>',
       '<div class="form-group"><label for="correctionNote">หมายเหตุ</label><textarea class="input" id="correctionNote" maxlength="4000"></textarea></div></div>',
       '<div class="form-group" style="margin-top:12px"><label for="correctionReason">เหตุผลที่ดำเนินการ <span aria-hidden="true">*</span></label><textarea class="input" id="correctionReason" maxlength="1000" minlength="5" required placeholder="ระบุอย่างน้อย 5 ตัวอักษร"></textarea></div>',
       '</section></div></div><p id="correctionCheckState" role="status"></p><div id="correctionPreview" aria-live="polite" tabindex="-1"></div></div>',
@@ -1486,8 +1471,8 @@
   }
   function correctionMode(){
     var action=document.getElementById('correctionAction').value,cancel=action==='cancel',amend=action==='amend';
-    document.getElementById('correctionTitle').textContent=cancel?'ยกเลิกบิลและคืนสต๊อก':amend?'แก้หมายเหตุ / เลขอ้างอิง':'แก้ไขรายการสินค้า';
-    document.getElementById('correctionModeLabel').textContent=cancel?'คืนสต๊อกของสินค้าทั้งบิลและเก็บประวัติไว้':amend?'บันทึกหมายเหตุหรือเลขอ้างอิงในบิลเดิม':'ปรับจำนวนหรือนำสินค้าออกจากบิล ราคาต่อหน่วยอ้างอิงบิลเดิม';
+    document.getElementById('correctionTitle').textContent=cancel?'ยกเลิกบิลและคืนสต๊อก':amend?'แก้หมายเหตุ':'แก้ไขรายการสินค้า';
+    document.getElementById('correctionModeLabel').textContent=cancel?'คืนสต๊อกของสินค้าทั้งบิลและเก็บประวัติไว้':amend?'บันทึกหมายเหตุในบิลเดิม':'ปรับจำนวนหรือนำสินค้าออกจากบิล ราคาต่อหน่วยอ้างอิงบิลเดิม';
     document.getElementById('correctionItems').hidden=action!=='replace';
     document.getElementById('correctionOriginal').hidden=action==='replace';
     document.getElementById('correctionMetadata').hidden=!amend;
@@ -1513,7 +1498,6 @@
     var first=correctionSource.movements[0],lines=new Map();
     document.getElementById('correctionWorkspace').hidden=false;
     document.getElementById('correctionBill').textContent='เลขบิล '+syyBillLabel(correctionSource);
-    document.getElementById('correctionRef').value=first.refNo||'';
     document.getElementById('correctionNote').value=first.note||'';
     document.getElementById('correctionLines').replaceChildren();
     correctionSource.movements.forEach(function(item){
@@ -1548,8 +1532,9 @@
     if(reasonInput.value.trim().length<5){reasonInput.setAttribute('aria-invalid','true');invalid('ระบุเหตุผลที่ดำเนินการอย่างน้อย 5 ตัวอักษร',reasonInput);return;}
     var first=correctionSource.movements[0],previewRevision=syyDataRevision();
     var payload={requestId:crypto.randomUUID(),docNo:correctionSource.docNo,revision:Number(first.issueRevision)||0,action:action,correctionReason:reasonInput.value,
-      reason:first.reason||'',refNo:action==='amend'?document.getElementById('correctionRef').value:first.refNo||'',
+      reason:first.reason||'',
       note:action==='amend'?document.getElementById('correctionNote').value:first.note||'',items:action==='replace'?correctionItemsValue():[]};
+    if(action==='replace')payload.refNo=first.refNo||'';
     correctionPayload=null;correctionSubmitButton().disabled=true;correctionBusy=true;lockCorrection(true);
     document.getElementById('correctionCheckState').textContent='กำลังตรวจบิลและสต๊อกล่าสุด…';preview.textContent='';
     callApi('getStockIssueCorrectionPreview',[payload],function(data){
@@ -1609,8 +1594,8 @@ syyRegisterFreshness({reload:loadProducts,canRefresh:function(){return !issueBus
 <script>
 syyOnReady(function(){syyDraftRegister('stockissue',{
  blocked:function(){return issueBusy||issueUncertain();},
- capture:function(){return {dating:captureIssueDate(),reason:document.getElementById('inpReason').value,refNo:document.getElementById('inpRefNo').value,note:document.getElementById('inpNote').value,basket:basket.map(function(b){var copy=Object.assign({},b);delete copy.stock;return copy;}),quoteId:pendingQuoteId};},
- restore:function(d){if(issueBusy||issueUncertain()||!d||!Array.isArray(d.basket)||d.basket.length>200)return;restoreIssueDate(d.dating||{});if(d.reason)document.getElementById('inpReason').value=d.reason;basket=d.basket.map(function(b){var p=products.find(function(x){return x.productCode===b.productCode;});return Object.assign({},b,{stock:p?num(p.currentStock):0});});pendingQuoteId=d.quoteId||null;document.getElementById('inpRefNo').value=d.refNo||'';document.getElementById('inpNote').value=d.note||'';renderBasket();}
+ capture:function(){return {dating:captureIssueDate(),reason:document.getElementById('inpReason').value,note:document.getElementById('inpNote').value,basket:basket.map(function(b){var copy=Object.assign({},b);delete copy.stock;return copy;}),quoteId:pendingQuoteId};},
+ restore:function(d){if(issueBusy||issueUncertain()||!d||!Array.isArray(d.basket)||d.basket.length>200)return;restoreIssueDate(d.dating||{});if(d.reason)document.getElementById('inpReason').value=d.reason;basket=d.basket.map(function(b){var p=products.find(function(x){return x.productCode===b.productCode;});return Object.assign({},b,{stock:p?num(p.currentStock):0});});pendingQuoteId=d.quoteId||null;document.getElementById('inpNote').value=d.note||'';renderBasket();}
 });});
 </script>
 <script>

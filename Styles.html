@@ -369,8 +369,20 @@ th.xlf-th{position:sticky;padding-right:40px !important}
 .syy-document-search{display:flex;align-items:end;gap:10px;flex-wrap:wrap;padding:12px;border-bottom:1px solid var(--line)}
 .syy-document-search label{display:grid;gap:4px;font-size:12px;flex:1 1 150px}
 .syy-document-search input{min-width:0;width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff}
+.syy-date-field{display:flex;gap:6px;min-width:0;align-items:stretch}
+.syy-date-field input{flex:1;min-width:0}
+.syy-date-field button{flex:none;padding:6px 8px;white-space:nowrap}
+.syy-date-field:has(input:disabled) button{opacity:.5;cursor:default}
+.syy-date-picker{width:min(320px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;border:1px solid var(--line);border-radius:12px;padding:12px;background:#fff;color:var(--ink);box-shadow:0 12px 36px #0f172a38}
+.syy-date-picker::backdrop{background:#0f172a66}
+.syy-date-picker-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.syy-date-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;text-align:center}
+.syy-date-days span{font-size:12px;color:var(--muted)}
+.syy-date-days button{padding:5px 2px;justify-content:center}
+.syy-date-days button[aria-pressed="true"]{background:var(--primary);color:#fff}
+.syy-date-close{margin-top:8px}
 .syy-document-search small{flex-basis:100%;font-size:12px;color:var(--muted)}
-.syy-search-dates{flex:2 1 300px}.syy-search-dates>div{display:flex;gap:10px;flex-wrap:wrap}.syy-search-dates summary{display:none}
+.syy-search-dates{flex:2 1 300px}.syy-search-dates>div{display:flex;gap:10px;flex-wrap:wrap}.syy-search-dates section{flex:1 1 155px;min-width:0}.syy-search-dates summary{display:none}
 .syy-mobile-filters{display:none}
 .syy-select-meta,.syy-select-empty,.cell-empty,.hint{color:var(--muted)!important;font-size:12px!important}
 [style*="color:#94a3b8"],[style*="color: #94a3b8"]{color:var(--faint)!important}

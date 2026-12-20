@@ -562,7 +562,7 @@
   function sendStockIssuePrefill(payload){
     var frame = document.getElementById('iframe-stockissue');
     if(frame && frame.contentWindow){
-      syyPostFrame(frame,{ action:'PREFILL_BASKET', items:payload.items, refNo:payload.refNo, note:payload.note, quoteId:payload.quoteId });
+      syyPostFrame(frame,{ action:'PREFILL_BASKET', items:payload.items, note:payload.note, quoteId:payload.quoteId });
     }
   }
 
@@ -673,7 +673,7 @@
     else if(d.action==='SESSION_EXPIRED'){syyShowSessionExpired();document.querySelectorAll('iframe[data-channel]').forEach(function(frame){if(frame.src)syyPostFrame(frame,{action:'SESSION_EXPIRED'});});}
     else if(d.action==='OPEN_STOCK_ISSUE'){
       switchPage('stockissue');
-      var payload = { items:d.items, refNo:d.refNo, note:d.note, quoteId:d.quoteId };
+      var payload = { items:d.items, note:d.note, quoteId:d.quoteId };
       if(stockIssueReady) sendStockIssuePrefill(payload);
       else pendingStockIssuePrefill = payload;
     }
@@ -1240,7 +1240,7 @@
       cur = dashFinalize(S.byDay[S.year+'-'+S.month+'-'+S.day]);
       prev = dashFinalize(S.byDay[pd.getFullYear()+'-'+pd.getMonth()+'-'+pd.getDate()]);
       yoy = dashFinalize(S.byDay[(S.year-1)+'-'+S.month+'-'+S.day]);
-      periodLabel=S.day+' '+DASH_M_FULL[S.month]+' '+dashTh(S.year);
+      periodLabel=thDate(String(S.year)+'-'+String(S.month+1).padStart(2,'0')+'-'+String(S.day).padStart(2,'0'));
       chartTitle='แนวโน้มรายวัน '+DASH_M_FULL[S.month]+' '+dashTh(S.year);
     }
     return {cur:cur,prev:prev,yoy:yoy,periodLabel:periodLabel,chartTitle:chartTitle,hideYoy:hideYoy};

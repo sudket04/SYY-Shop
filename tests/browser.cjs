@@ -698,7 +698,7 @@ async function main(){
     assert.match(await p.locator('#printArea').innerText(),/Historical Address/);assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Invoice saves across years, refreshes list only and saved preview; prevents double submit',async()=>{
-    const p=await pageFor('Master_Tax_Invoice.html');await p.evaluate(()=>{openEditModal('TX1');document.getElementById('modalInvoiceDate').value='2025-10-11';document.getElementById('modalBuyerBranch').value='สาขา 3';apiHold='saveTaxInvoice';handleSubmit();handleSubmit();});
+    const p=await pageFor('Master_Tax_Invoice.html');await p.evaluate(()=>{openEditModal('TX1');document.getElementById('modalInvoiceDate').value='11/10/2568';document.getElementById('modalBuyerBranch').value='สาขา 3';apiHold='saveTaxInvoice';handleSubmit();handleSubmit();});
     assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='saveTaxInvoice').length),1);
     await p.evaluate(()=>{apiHold='';apiPending.shift()();});await p.waitForTimeout(50);
     assert.equal(await p.evaluate(()=>currentPageYear),2568);assert.equal(await p.evaluate(()=>currentPrintInvoice.invoiceDate),'2025-10-11');
@@ -724,7 +724,7 @@ async function main(){
   });
   await check('Quotation save across years closes the editor without preview or duplicate write',async()=>{
     const p=await pageFor('Quotation.html');await p.evaluate(()=>{
-      currentPageYear=2569;newQuotation();addToBasket('P1');document.getElementById('selCustomer').value='C1';document.getElementById('inpQuoteDate').value='2025-10-11';
+      currentPageYear=2569;newQuotation();addToBasket('P1');document.getElementById('selCustomer').value='C1';document.getElementById('inpQuoteDate').value='11/10/2568';
       const original=window.respond;window.respond=function(fn,args){
         if(fn==='saveQuotation')return {success:true,id:'QT2',quotation:{id:'QT2',quoteNo:'QT saved',customerId:'C1',customerName:'Snapshot Buyer',customerAddress:'Snapshot Address',quoteDate:args[0].quoteDate,status:'ร่าง',items:args[0].items}};
         if(fn==='getQuotationListData')return {success:false,message:'failed list'};
@@ -843,7 +843,7 @@ async function main(){
   await check('Unknown stock result keeps its request ID across retries and page reload',async()=>{
     const p=await pageFor('StockIssue.html');await p.evaluate(()=>{apiFailure='issueStock';addToBasket('P1');confirmIssue();});await p.waitForTimeout(30);
     const id=await p.evaluate(()=>apiCalls.find(c=>c.fn==='issueStock').args[0].requestId);
-    assert(id);assert.equal(await p.evaluate(()=>basket.length),1);assert.equal(await p.locator('#inpRefNo').isDisabled(),true);
+    assert(id);assert.equal(await p.evaluate(()=>basket.length),1);assert.equal(await p.locator('#inpNote').isDisabled(),true);
     await p.reload();await p.waitForTimeout(100);assert.equal(await p.evaluate(()=>basket.length),1);
     await p.evaluate(()=>{apiFailure='issueStock';confirmIssue();});await p.waitForTimeout(30);
     assert.equal(await p.evaluate(()=>apiCalls.find(c=>c.fn==='issueStock').args[0].requestId),id);
@@ -910,7 +910,7 @@ async function main(){
     assert.equal(await p.locator('#recordCount').count(),1);assert.equal(await p.locator('#recordCountToolbar').count(),1);assert.equal(await p.locator('#recordCount').innerText(),await p.locator('#recordCountToolbar').innerText());assert.match(await p.locator('#recordCountToolbar').innerText(),/1/);assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Thai calendar defaults and expiry preserve selected date in a UTC browser',async()=>{
-    const p=await pageFor('Quotation.html');assert.equal(await p.evaluate(()=>businessDate('2026-10-10T17:30:00Z')),'2026-10-11');assert.equal(await p.evaluate(()=>addCalendarDays('2026-10-11',15)),'2026-10-26');await p.evaluate(()=>{window.print=()=>{};quotations=[{id:'DATE',quoteDate:'2026-10-11',validDays:15,items:[]}];printQuotation('DATE');});assert.match(await p.locator('#printArea').textContent(),/26 ต\.ค\. 2569/);assert.deepEqual(p.errors,[]);await p.close();
+    const p=await pageFor('Quotation.html');assert.equal(await p.evaluate(()=>businessDate('2026-10-10T17:30:00Z')),'2026-10-11');assert.equal(await p.evaluate(()=>addCalendarDays('2026-10-11',15)),'2026-10-26');await p.evaluate(()=>{window.print=()=>{};quotations=[{id:'DATE',quoteDate:'2026-10-11',validDays:15,items:[]}];printQuotation('DATE');});assert.match(await p.locator('#printArea').textContent(),/26\/10\/2569/);assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Quote prefill preserves fractional quantity, zero price and provenance; cancel and missing products preserve basket',async()=>{
     const p=await pageFor('StockIssue.html');await p.evaluate(()=>applyPrefillBasket({items:[{productCode:'P1',qty:0.5,unitPrice:0}],quoteId:'Q1',refNo:'Q1',note:'note'}));assert.deepEqual(await p.evaluate(()=>[basket[0].qty,basket[0].unitPrice,pendingQuoteId]),[0.5,0,'Q1']);
@@ -1098,8 +1098,9 @@ async function main(){
   });
   await check('Server search applies exact document number and dates without loading all and retains old data on failure',async()=>{
     const p=await pageFor('Master_Tax_Invoice.html');await p.evaluate(()=>{const old=respond;respond=(fn,args)=>fn==='getTaxInvoiceListData'?{invoices:[Object.assign({},fixtureInvoice,{id:'FOUND',invoiceNo:args[1].search.number})],pageInfo:{hasMore:false,search:args[1].search,year:'2569'}}:old(fn,args);});
-    const form=p.locator('.syy-document-search');await form.locator('[name=number]').fill('OLD 100');await form.locator('[name=from]').fill('2026-01-01');await form.locator('button[type=submit]').click();await p.waitForTimeout(25);
+    const form=p.locator('.syy-document-search');await form.locator('[name=number]').fill('OLD 100');await form.locator('[name=from]').fill('01/01/2569');await form.locator('button[type=submit]').click();await p.waitForTimeout(25);
     assert.equal(await p.evaluate(()=>invoicesCache[0].id),'FOUND');assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getTaxInvoiceListData').length),1);
+    assert.equal(await p.evaluate(()=>apiCalls.find(x=>x.fn==='getTaxInvoiceListData').args[1].search.from),'2026-01-01');
     assert.match(await p.locator('#recordCount').innerText(),/ในช่วงที่เลือก/);assert.equal(await p.locator('#dashStats').innerText(),'');
     await p.evaluate(()=>apiFailure='getTaxInvoiceListData');await form.locator('[name=number]').fill('OTHER');await form.locator('button[type=submit]').click();await p.waitForTimeout(25);
     assert.equal(await p.evaluate(()=>invoicesCache[0].invoiceNo),'OLD 100');assert.equal(await p.evaluate(()=>documentPager.searchOptions().number),'OLD 100');assert.deepEqual(p.errors,[]);await p.close();
@@ -1992,7 +1993,7 @@ async function main(){
   });
   await check('Bill UX basket cards recalculate without RPC, preserve a new sale and never submit F4 in edit mode',async()=>{
     const p=await pageFor('StockIssue.html','admin');await p.waitForFunction(()=>apiCalls.some(call=>call.fn==='getProductImageBatch'));await p.evaluate(()=>{
-      basket=[];addToBasket('P1');document.getElementById('inpRefNo').value='new-sale-draft';products[0].currentStock=12;products[0].costPrice=999;
+      basket=[];addToBasket('P1');document.getElementById('inpNote').value='new-sale-draft';products[0].currentStock=12;products[0].costPrice=999;
       renderMovementDetail({docNo:'B',billNo:'SI-20261028-0003',complete:true,movements:[{id:'B-1',docNo:'B',billNo:'SI-20261028-0003',timestamp:'2026-10-28T05:00:00Z',type:'OUT',issueStatus:'active',productCode:'P1',productName:'Recorded Part',qty:5,unitPrice:200,costPrice:100,hasUnitPrice:true,hasCostPrice:true}]});openIssueCorrection('replace');
     });
     const calls=await p.evaluate(()=>apiCalls.length);assert.match(await p.locator('#correctionLines').innerText(),/Recorded Part/);assert.match(await p.locator('#correctionSumSell').innerText(),/1,000\.00/);
@@ -2000,7 +2001,7 @@ async function main(){
     assert.equal(await p.locator('#correctionLines input').count(),1);assert.match(await p.locator('#correctionLines').innerText(),/ราคาต่อหน่วยในบิล/);
     await p.locator('.correction-qty').fill('7');assert.match(await p.locator('#correctionStockEstimate').innerText(),/12 → 10/);
     assert.match(await p.locator('#correctionSumSell').innerText(),/1,400\.00/);
-    await p.keyboard.press('F4');assert.equal(await p.evaluate(()=>apiCalls.length),calls,JSON.stringify(await p.evaluate(()=>apiCalls.map(x=>x.fn))));assert.equal(await p.evaluate(()=>basket[0].qty),1);assert.equal(await p.locator('#inpRefNo').inputValue(),'new-sale-draft');
+    await p.keyboard.press('F4');assert.equal(await p.evaluate(()=>apiCalls.length),calls,JSON.stringify(await p.evaluate(()=>apiCalls.map(x=>x.fn))));assert.equal(await p.evaluate(()=>basket[0].qty),1);assert.equal(await p.locator('#inpNote').inputValue(),'new-sale-draft');
     await p.locator('#correctionReason').fill('แก้จำนวนที่บันทึกผิด');
     for(const width of [390,320]){await p.setViewportSize({width,height:844});assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);assert.equal(await p.locator('#issueCorrectionModal .modal-footer').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight+1),true);await p.locator('#issueCorrectionModal .modal-body').evaluate(el=>el.scrollTop=0);assert.equal(await p.locator('.correction-basket-panel').evaluate(el=>el.getBoundingClientRect().top<document.getElementById('correctionTotals').getBoundingClientRect().top),true);}
     await p.getByRole('button',{name:/ลบรายการสินค้า/}).click();
@@ -2054,7 +2055,7 @@ async function main(){
   await check('Bill UX Thai business dates and monthly buckets remain consistent in a foreign browser timezone',async()=>{
     const foreign=await browser.newContext({viewport:{width:1365,height:950},timezoneId:'America/Los_Angeles'});await foreign.route('https://**/*',r=>r.abort());const p=await pageFor('index.html','staff',foreign);
     await p.evaluate(()=>{DASH.year=2026;DASH.month=10;DASH.gran='m';const timestamp='2026-10-31T17:01:00Z';DASH.movements=[{id:'boundary',docNo:'B',billNo:'SI-20261101-0001',timestamp,ts:new Date(timestamp),type:'OUT',reason:'ขายหน้าร้าน',qty:1,unitPrice:10.25,costPrice:1,user:'original',productCode:'P1'}];dashBuildAggregates();dashOpenDoc('sales');});
-    assert.equal(await p.evaluate(()=>dashPeriod().cur.salesValue),10.25);assert.match(await p.locator('#dashDrawerRoot tbody').innerText(),/01 พ.ย./);assert.match(await p.locator('#dashDrawerRoot tbody').innerText(),/00:01/);const detail=await p.evaluate(()=>syyMovementDetailHtml({docNo:'B',complete:true,movements:[{qty:1,unitPrice:10.25,hasUnitPrice:true,timestamp:'2026-10-31T17:01:00Z'}]}));assert.match(detail,/01 พ.ย./);assert.match(detail,/00:01/);const missing=await p.evaluate(()=>syyMovementDetailHtml({docNo:'B',complete:true,movements:[{qty:0,hasQty:false,unitPrice:0,hasUnitPrice:true,timestamp:null}]}));assert.match(missing,/ไม่ทราบจำนวนครบ/);assert.match(missing,/ไม่ระบุวันเวลา/);assert.doesNotMatch(missing,/฿ 0\.00/);assert.deepEqual(p.errors,[]);await foreign.close();
+    assert.equal(await p.evaluate(()=>dashPeriod().cur.salesValue),10.25);assert.match(await p.locator('#dashDrawerRoot tbody').innerText(),/01\/11\/2569/);assert.match(await p.locator('#dashDrawerRoot tbody').innerText(),/00:01/);const detail=await p.evaluate(()=>syyMovementDetailHtml({docNo:'B',complete:true,movements:[{qty:1,unitPrice:10.25,hasUnitPrice:true,timestamp:'2026-10-31T17:01:00Z'}]}));assert.match(detail,/01\/11\/2569/);assert.match(detail,/00:01/);const missing=await p.evaluate(()=>syyMovementDetailHtml({docNo:'B',complete:true,movements:[{qty:0,hasQty:false,unitPrice:0,hasUnitPrice:true,timestamp:null}]}));assert.match(missing,/ไม่ทราบจำนวนครบ/);assert.match(missing,/ไม่ระบุวันเวลา/);assert.doesNotMatch(missing,/฿ 0\.00/);assert.deepEqual(p.errors,[]);await foreign.close();
   });
   await check('Product gallery preloads all pages and shares metadata with view and edit',async()=>{
     const p=await pageFor('Master_Products.html');
@@ -2196,10 +2197,16 @@ async function main(){
       await p.setViewportSize({width,height:840});
       assert.ok(await p.locator('#pastFields').evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth+1));
     }
-    assert.equal(await p.locator('#issueDay').getAttribute('max'),yesterday);
-    await p.locator('#issueDay').fill(await p.evaluate(()=>businessDate()));
+    const thaiYesterday=await p.evaluate(day=>thDate(day),yesterday);
+    assert.equal(await p.locator('#issueDay').getAttribute('data-max-date'),yesterday);
+    assert.equal(await p.getByRole('button',{name:/เมื่อวาน|2 วันก่อน|7 วันก่อน/}).count(),0);
+    assert.equal(await p.locator('#inpRefNo').count(),0);
+    await p.locator('#issueDay').fill(await p.evaluate(()=>thDate(businessDate())));
     await p.keyboard.press('F4');
-    await p.locator('.issue-shortcuts button').first().click();
+    await p.locator('#pastFields').getByRole('button',{name:'เปิดปฏิทิน พ.ศ.'}).click();
+    const calendar=p.getByRole('dialog',{name:'เลือกวันที่ พ.ศ.'});
+    await calendar.getByRole('button',{name:thaiYesterday,exact:true}).click();
+    assert.equal(await p.locator('#issueDay').inputValue(),thaiYesterday);
     await p.keyboard.press('F4');
     assert.equal(await p.evaluate(()=>apiCalls.some(c=>c.fn==='issueStock')),false);
     await p.locator('#pastReason').fill('<b>offline</b>');
@@ -2208,11 +2215,11 @@ async function main(){
     await p.waitForFunction(()=>issueUncertain()&&!issueBusy);
     const sent=await p.evaluate(()=>apiCalls.find(c=>c.fn==='issueStock').args[0]);
     assert.equal(sent.businessDate,yesterday);
-    assert.equal(sent.backdateReason,'<b>offline</b>');
+    assert.equal(sent.backdateReason,'<b>offline</b>');assert.equal(sent.refNo,undefined);
     assert.ok(await p.evaluate(()=>alerts.some(a=>a.html?.includes('&lt;b&gt;offline'))));
     await p.reload();
     await p.waitForFunction(()=>issueUncertain()&&basket.length);
-    assert.equal(await p.locator('#issueDay').inputValue(),yesterday);
+    assert.equal(await p.locator('#issueDay').inputValue(),thaiYesterday);
     assert.ok(await p.locator('#issuePast').isDisabled());
     await p.keyboard.press('F4');
     await p.waitForFunction(()=>!issueBusy&&!basket.length&&products.length);
@@ -2227,7 +2234,7 @@ async function main(){
   await check('Backdated history filters, shows both dates and escapes the reason',async()=>{
     const p=await pageFor('StockIssue.html','admin');
     await p.evaluate(()=>{
-      const line={id:'one',docNo:'A',billNo:'SI-20261231-0001',type:'OUT',productCode:'P1',qty:1,unitPrice:200,reason:'ขายหน้าร้าน',timestamp:'2027-01-01T19:00:00Z'};
+      const line={id:'one',docNo:'A',billNo:'SI-20261231-0001',type:'OUT',productCode:'P1',qty:1,unitPrice:200,reason:'ขายหน้าร้าน',timestamp:'2027-01-01T19:00:00Z',refNo:'legacy-reference-should-be-hidden'};
       fixtureMovements=[{...line,businessDate:'2026-12-31',backdateReason:'<img src=x>'},{...line,id:'two',docNo:'B',billNo:'SI-20270102-0001'}];
       switchTab('history');
     });
@@ -2239,7 +2246,10 @@ async function main(){
     assert.match(await p.locator('#mvBody').innerText(),/31\/12\/2569/);
     await p.locator('#mvBody .movement-link').click();
     await p.locator('#movementDetailBody').getByText('เวลาบันทึกจริง').waitFor();
-    assert.match(await p.locator('#movementDetailBody').innerText(),/ย้อนหลัง 2 วัน/);
+    const details=await p.locator('#movementDetailBody').innerText();
+    assert.match(details,/ย้อนหลัง 2 วัน/);
+    assert.match(details,/02\/01\/2570 02:00/);
+    assert.doesNotMatch(details,/legacy-reference-should-be-hidden|เลขอ้างอิง/);
     assert.equal(await p.locator('#movementDetailBody img').count(),0);
     assert.deepEqual(p.errors,[]);await p.close();
   });

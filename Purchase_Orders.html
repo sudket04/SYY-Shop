@@ -202,8 +202,8 @@
         </div>
 
         <div class="form-group">
-          <label>วันที่สั่งซื้อ</label>
-          <input type="date" id="confirmOrderDate" class="form-control">
+          <label for="confirmOrderDate">วันที่สั่งซื้อ (พ.ศ.)</label>
+          <input type="text" data-syy-date inputmode="numeric" placeholder="วว/ดด/ปปปป" maxlength="10" id="confirmOrderDate" class="form-control">
         </div>
         <div class="form-group">
           <label>หมายเหตุ (ถ้ามี)</label>
@@ -245,8 +245,8 @@
             <input type="text" id="recvInvoiceNo" class="form-control" placeholder="เช่น INV-2026-0088">
           </div>
           <div class="form-group receive-required">
-            <label>วันที่รับสินค้า <span class="req">*</span></label>
-            <input type="date" id="recvDate" class="form-control">
+            <label for="recvDate">วันที่รับสินค้า (พ.ศ.) <span class="req">*</span></label>
+            <input type="text" data-syy-date inputmode="numeric" placeholder="วว/ดด/ปปปป" maxlength="10" id="recvDate" class="form-control">
           </div>
           <div class="form-group receive-required">
             <label>ชื่อผู้รับสินค้า <span class="req">*</span></label>
@@ -351,7 +351,7 @@
   var pendingReceivePO = null; // PO object ที่กำลังบันทึกรับสินค้าอยู่ใน modal
 
   syyOnReady( function() {
-    document.getElementById('confirmOrderDate').value = businessDate();
+    syySetDateInput(document.getElementById('confirmOrderDate'),businessDate());
     loadAll();
   });
 
@@ -692,7 +692,7 @@
     if (g.vendorEmail)   metaParts.push('อีเมล: ' + g.vendorEmail);
     document.getElementById('confirmVendorMeta').innerText = metaParts.join(' • ') || 'ไม่มีข้อมูลติดต่อ';
     document.getElementById('confirmNote').value = '';
-    document.getElementById('confirmOrderDate').value = businessDate();
+    syySetDateInput(document.getElementById('confirmOrderDate'),businessDate());
 
     var total = 0;
     document.getElementById('confirmItemsBody').innerHTML = selectedItems.map(function(p) {
@@ -725,6 +725,8 @@
 
   function submitCreateOrder() {
     if (!pendingConfirmVendor||document.getElementById('btnConfirmSave').disabled||syyLockUnknownWrite('savePurchaseOrder')) return;
+    var orderDate=syyReadDateInput(document.getElementById('confirmOrderDate'),true);
+    if(!orderDate)return;
     var g = pendingConfirmVendor;
     var selectedItems = g.items.filter(function(p) { return checkedState[p.productCode] !== false; });
 
@@ -740,7 +742,7 @@
 
     var payload = {
       vendorId : g.vendorId,
-      orderDate: document.getElementById('confirmOrderDate').value,
+      orderDate: orderDate,
       status   : 'Pending',
       note     : document.getElementById('confirmNote').value,
       items    : items
@@ -815,7 +817,7 @@
   // ==========================================
   var purchaseColumns=[
     {col:'poId',label:'เลขที่ใบสั่งซื้อ',type:'text'},
-    {col:'orderDate',label:'วันที่',type:'text'},
+    {col:'orderDate',label:'วันที่',type:'date'},
     {col:'vendorName',label:'ผู้จัดจำหน่าย',type:'text'},
     {col:'itemCount',label:'จำนวนรายการ',type:'number',className:'text-center'},
     {col:'totalQty',label:'รวม (ชิ้น)',type:'number',className:'text-center'},
@@ -891,7 +893,7 @@
 
       return '<tr data-row-key="'+id+'">' +
         '<td><button type="button" class="btn btn-ghost po-number" data-syy-action="view" data-syy-id="'+id+'" aria-label="เปิดใบสั่งซื้อ '+id+'">'+id+'</button></td>' +
-        '<td>' + escHtml(po.orderDate) + '</td>' +
+        '<td>' + escHtml(thDate(po.orderDate)) + '</td>' +
         '<td>' + vendorNameCell + '</td>' +
         '<td class="text-center">' + po.itemCount + '</td>' +
         '<td class="text-center">' + qtyCell + '</td>' +
@@ -953,7 +955,7 @@
     document.getElementById('recvInvoiceNo').value = '';
     document.getElementById('recvReceiverName').value = '';
     document.getElementById('recvDeliveryNoteNo').value = '';
-    document.getElementById('recvDate').value = businessDate();
+    syySetDateInput(document.getElementById('recvDate'),businessDate());
 
     document.getElementById('receiveItemsBody').innerHTML = (po.items || []).map(function(it) {
       var received  = parseFloat(it.receivedQty || 0);
@@ -1032,7 +1034,8 @@
     if (receiveBusy || !pendingReceivePO) return;
 
     var invoiceNo    = document.getElementById('recvInvoiceNo').value.trim();
-    var receiptDate  = document.getElementById('recvDate').value;
+    var receiptDate  = syyReadDateInput(document.getElementById('recvDate'),true);
+    if(!receiptDate)return;
     var receiverName = document.getElementById('recvReceiverName').value.trim();
     var deliveryNote = document.getElementById('recvDeliveryNoteNo').value.trim();
 
@@ -1144,7 +1147,7 @@
     if (po.vendorAddress) metaParts.push('ที่อยู่: ' + po.vendorAddress);
     if (po.vendorTaxId)   metaParts.push('เลขผู้เสียภาษี: ' + po.vendorTaxId + (po.vendorBranch ? ' (' + po.vendorBranch + ')' : ''));
     document.getElementById('detailVendorMeta').innerText = metaParts.join(' • ') || 'ไม่มีข้อมูลติดต่อ';
-    document.getElementById('detailOrderMeta').innerText = 'วันที่สั่งซื้อ: ' + po.orderDate + '  •  สถานะ: ' + (STATUS_LABELS[po.status] || po.status);
+    document.getElementById('detailOrderMeta').innerText = 'วันที่สั่งซื้อ: ' + thDate(po.orderDate) + '  •  สถานะ: ' + (STATUS_LABELS[po.status] || po.status);
 
     document.getElementById('detailItemsBody').innerHTML = (po.items || []).map(function(it) {
       var qty=syyRecordedNumber(it,'qty'),cost=syyRecordedNumber(it,'costPrice');
@@ -1194,7 +1197,7 @@
     var rows = [];
     rows.push(['ใบสั่งซื้อสินค้า (Purchase Order)']);
     rows.push(['เลขที่ใบสั่งซื้อ', order.poId || '']);
-    rows.push(['วันที่สั่งซื้อ', order.orderDate || '']);
+    rows.push(['วันที่สั่งซื้อ', order.orderDate?thDate(order.orderDate):'']);
     rows.push(['ผู้จัดจำหน่าย', order.vendorName || '']);
     rows.push(['ผู้ติดต่อ', order.vendorContact || '']);
     rows.push(['เบอร์โทร', order.vendorPhone || '']);

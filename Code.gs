@@ -5528,6 +5528,8 @@ function stockCorrectionDraft_(input,user) {
   var draft={docNo:input.docNo,requestId:String(input.requestId),revision:input.revision,action:input.action,correctionReason:reason,
     refNo:String(input.refNo||''),note:String(input.note||''),reason:String(input.reason||''),items:[]};
   if(draft.refNo.length>500||draft.note.length>4000)throw Error('ข้อความยาวเกินขอบเขต');
+  // Older clients may still send a reference when editing metadata.
+  if(draft.action==='amend'&&input.refNo===undefined)delete draft.refNo;
   if(draft.action==='replace'){
     if(ISSUE_REASONS.indexOf(draft.reason)<0||!Array.isArray(input.items)||!input.items.length||input.items.length>200)throw Error('ตรวจเหตุผลและรายการสินค้าทดแทน');
     var seen=Object.create(null);
@@ -5663,7 +5665,10 @@ function correctStockIssue_(input,user) {
     plan.docs.forEach(function(doc){
       var fields={Issue_Revision:revision,Issue_Status:status,Correction_Id:receipt.id};
       if(newNo)fields.Replaced_By=newNo;
-      if(draft.action==='amend'){fields.Ref_No=draft.refNo;fields.Note=draft.note;}
+      if(draft.action==='amend'){
+        fields.Note=draft.note;
+        if(draft.refNo!==undefined)fields.Ref_No=draft.refNo;
+      }
       writes.push({update:{name:fsDocPath_(STOCK_MOVEMENT_COLLECTION,doc.id),fields:mapToFirestoreFields_(fields)},updateMask:{fieldPaths:Object.keys(fields)},updateTransforms:[],currentDocument:{updateTime:doc.updateTime}});
     });
     var stockChanges=plan.changes.filter(function(x){return x.delta!==0;});
