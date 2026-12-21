@@ -286,6 +286,10 @@ async function main() {
 
   await check('Quotation: Viewer picks customer and SKU, types quantity and saves',async()=>{
     await open('quotation','viewer');
+    await page.waitForFunction(()=>quotationBootstrapped);
+    assert.equal(await page.evaluate(()=>quoteEditorReady),false);
+    await click('#btnAddQuote');
+    await click('#quoteMore');
     await page.waitForFunction(()=>document.querySelector('#selCustomer option[value="C001"]'));
     await page.locator('#selCustomer').selectOption('C001',{force:true});
     await fill({inpCustomerPo:'UAT-QUOTE-001',searchInput:'100001'});
@@ -295,9 +299,16 @@ async function main() {
     await confirm();
     assert.equal(findDoc('Quotations','Customer_PO','UAT-QUOTE-001'),undefined);
     await page.locator('.quote-qty').fill('3');
+    await page.selectOption('#quoteDiscountMode','yes');
+    await page.fill('#inpDiscPct','5');
+    await click('#btnQuotePreview');
+    await page.waitForSelector('#quoteView.active .q-draft-mark');
+    const net=await page.evaluate(()=>currentTotals().grandTotal);
+    await click('#quoteBack');
     await click('#btnSaveQuote');
     const key=await waitForDoc('Quotations','Customer_PO','UAT-QUOTE-001');
     assert.equal(JSON.parse(store.value(key,'Items_JSON'))[0].qty,3);
+    assert.equal(store.value(key,'Grand_Total'),net);
   });
 
   await check('Tax invoice: Viewer types buyer, quantity and decimal price, then saves',async()=>{

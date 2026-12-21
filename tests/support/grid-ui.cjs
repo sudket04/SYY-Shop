@@ -105,7 +105,7 @@ module.exports=async function({check,pageFor,output}){
         grandTotal:n*500,status:'ร่าง',items:[{productCode:'P'+n,productName:'Part '+n,qty:n,unitPrice:500}]}));
       renderList();apiCalls=[];
     });
-    const d=p.locator('dialog.syy-grid-dialog');
+    const d=p.locator('#quoteView.active #printArea');
     await p.locator('#listBody [data-grid-view]').nth(1).click();
     assert.match(await d.innerText(),/Part 2/);await p.keyboard.press('Escape');
     await p.locator('#listBody tr').first().locator('td').nth(2).dblclick();

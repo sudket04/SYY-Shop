@@ -609,10 +609,141 @@ async function main(){
     assert.equal(await price.inputValue(),'150.25');
     assert.equal(await p.evaluate(()=>document.activeElement===originalPriceInput&&document.querySelector('.price-input')===originalPriceInput),true);
     assert.equal(await p.evaluate(()=>basket[0].unitPrice),150.25);assert.equal(await p.evaluate(()=>products[0].sellingPrice),200);
-    const qty=p.locator('.quote-qty');await qty.fill('2');await p.locator('#inpDiscPct').fill('10');
+    const qty=p.locator('.quote-qty');await qty.fill('2');
+    assert.equal(await p.locator('#quoteDiscountMode').inputValue(),'no');
+    assert.equal(await p.locator('#inpDiscPct').isVisible(),false);
+    await p.selectOption('#quoteDiscountMode','yes');await p.locator('#inpDiscPct').fill('10');
     assert.deepEqual(await p.evaluate(()=>{const t=currentTotals();return [t.subtotal,t.vat,t.grandTotal,t.profit];}),[300.5,18.93,289.38,70.45]);
     const totals=await p.evaluate(()=>currentTotals());assert.equal(totals.marginPct,26);
     await p.screenshot({path:path.join(output,'quotation-desktop.png')});assert.deepEqual(p.errors,[]);await p.close();
+  });
+  await check('Quotation list defers catalog, retries the editor and preserves the chosen buyer without duplicate reads',async()=>{
+    const p=await context.newPage(),errors=[];
+    p.on('pageerror',e=>errors.push(e.message));
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      const original=window.respond;
+      window.respond=(fn,args,metadata)=>{
+        const data=original(fn,args,metadata);
+        if(fn==='getQuotationPageData'&&args[1]?.deferSections){
+          delete data.customers;delete data.products;
+          data.quotations=[{id:'Q1',customerId:'C1',customerName:'Saved Buyer',grandTotal:214,
+            quoteDate:'2026-10-31',quoteNo:'QT1',status:'ร่าง',items:[{productCode:'P1',productName:'Part',qty:1,unitPrice:200,costPrice:100}]}];
+        }
+        return data;
+      };
+    }));
+    await p.goto('http://127.0.0.1:'+port+'/?file=Quotation.html&role=staff');
+    await p.waitForFunction(()=>quotationBootstrapped&&syyDrafts.quotation?.ready);
+    assert.equal(await p.evaluate(()=>quoteEditorReady),false);
+    await p.evaluate(()=>{apiFailure='getQuotationPageData';});
+    await p.click('[data-quote-action="edit"]');
+    await p.waitForSelector('#quoteLoadError');
+    await p.evaluate(()=>{apiFailure='';apiHold='getQuotationPageData';});
+    await p.click('#quoteLoadError button');
+    await p.waitForFunction(()=>apiPending.length===1);
+    await p.evaluate(()=>{ensureQuoteEditor();apiHold='';apiPending.shift()();});
+    await p.waitForFunction(()=>quoteEditorReady);
+    assert.deepEqual(await p.evaluate(()=>[syyDraftDirty('quotation'),readQuoteForm().customerId,basket[0].stock]),[false,'C1',10]);
+    await p.evaluate(()=>{closeQuotation(true);newQuotation(true);});
+    assert.deepEqual(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getQuotationPageData').map(x=>!!x.args[1].editorOnly)),[false,true,true]);
+    assert.deepEqual(errors,[]);await p.close();
+  });
+  await check('Quotation discount choice validates, previews without saving and resets before saving and printing',async()=>{
+    const p=await pageFor('Quotation.html');
+    await p.locator('#btnAddQuote').click();
+    await p.evaluate(()=>{
+      addToBasket('P1'); document.getElementById('selCustomer').value='C1';
+      const old=window.respond;
+      window.respond=(fn,args)=>fn==='saveQuotation'?{success:true,id:'QT1',quotation:{
+        ...args[0],...currentTotals(),id:'QT1',quoteNo:'QT-NEW',customerName:'Saved Buyer',status:'ร่าง'
+      }}:old(fn,args);
+    });
+    await p.selectOption('#quoteDiscountMode','yes');
+    for(const raw of ['','0','-1','101']){
+      await p.fill('#inpDiscPct',raw);await p.evaluate(()=>{previewQuoteDraft();saveQuotationNow();});
+      assert.equal(await p.locator('#quoteView').isVisible(),false);
+      assert.equal(await p.locator('#valGrand').innerText(),'—');
+    }
+    await p.fill('#inpDiscPct','10');await p.locator('#btnQuotePreview').click();
+    assert.equal(await p.locator('#printArea .q-draft-mark').count(),1);
+    const totals=p.locator('#printArea .print-totals-table');
+    assert.match(await totals.textContent(),/ส่วนลด 10%20\.00.*12\.60.*192\.60/);
+    assert.doesNotMatch(await p.locator('#printArea').textContent(),/ต้นทุน|กำไร/);
+    assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='saveQuotation').length),0);
+    await p.locator('#quoteBack').click();
+    assert.equal(await p.locator('#inpDiscPct').inputValue(),'10');
+    await p.selectOption('#quoteDiscountMode','no');
+    assert(await p.locator('#inpDiscPct').isDisabled());
+    await p.locator('#btnSavePrintQuote').click();
+    await p.waitForSelector('#quoteView.active .a4-page');
+    assert.equal(await p.locator('#printArea .q-draft-mark').count(),0);
+    assert.doesNotMatch(await totals.textContent(),/ส่วนลด/);
+    assert.match(await totals.textContent(),/14\.00.*214\.00/);
+    assert.deepEqual(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='saveQuotation').map(x=>x.args[0].discPct)),[0]);
+    assert.deepEqual(p.errors,[]);await p.close();
+  });
+  await check('Quotation copy has new identity and current customer, preserving discount and independent negotiated prices',async()=>{
+    const p=await pageFor('Quotation.html');
+    await p.evaluate(()=>{
+      quotations=[{id:'QT1',quoteNo:'QT1',customerId:'C1',customerName:'Old Buyer',customerAddress:'Old location',
+        status:'ร่าง',updateTime:'old',discPct:7.5,items:[{productCode:'P1',productName:'Part',unitPrice:150,costPrice:100,qty:1}]}];
+      loadQuotationIntoBuild('QT1');
+    });
+    assert.equal(await p.locator('#quoteDiscountMode').inputValue(),'yes');
+    assert.equal(await p.locator('#inpDiscPct').inputValue(),'7.5');
+    assert.match(await p.locator('#quoteCustomerInfo').textContent(),/Old location/);
+    await p.evaluate(()=>{closeQuotation(true);loadQuotationIntoBuild('QT1',true,true);});
+    assert.match(await p.locator('#quoteCustomerInfo').textContent(),/Saved address/);
+    assert.deepEqual(await p.evaluate(()=>[editingDocId,editingQuoteVersion,readQuoteForm().discPct,basket[0].unitPrice]),[null,'',7.5,150]);
+    await p.locator('.price-reset').click();
+    assert.deepEqual(await p.evaluate(()=>[basket[0].unitPrice,quotations[0].items[0].unitPrice]),[200,150]);
+    await p.fill('.price-input','');await p.evaluate(()=>addToBasket('P1'));
+    assert.equal(await p.locator('.price-input').inputValue(),'');
+    assert.equal(await p.locator('#valGrand').innerText(),'—');
+    assert.deepEqual(p.errors,[]);await p.close();
+  });
+  await check('Quotation on phone and laptop keeps the discount, actions and multi-page PDF within reach',async()=>{
+    const p=await pageFor('Quotation.html');
+    await p.locator('#btnAddQuote').click();
+    await p.evaluate(()=>{
+      document.getElementById('selCustomer').value='C1';
+      addToBasket('P1');toggleQuoteExtra(true);
+      document.getElementById('quoteCosts').open=true;
+    });
+    await p.selectOption('#quoteDiscountMode','yes');await p.fill('#inpDiscPct','70');
+    for(const [width,height] of [[1365,768],[1024,768],[800,900],[390,844],[320,680]]){
+      await p.setViewportSize({width,height});
+      const clipped=await p.evaluate(()=>Array.from(document.querySelectorAll(
+        '#quoteModal .modal-body,#quoteModal .modal-footer,.q-catalog,.q-basket,#itemBasket,.q-customer'
+      )).filter(el=>el.scrollWidth>el.clientWidth+2).map(el=>[el.id||el.className,el.scrollWidth,el.clientWidth]));
+      assert.deepEqual(clipped,[],width+'px '+JSON.stringify(clipped));
+      await p.locator('#quoteDiscountMode').scrollIntoViewIfNeeded();
+      assert(await p.locator('#btnSavePrintQuote').isVisible());
+    }
+    await p.evaluate(()=>{
+      basket=Array.from({length:45},(_,i)=>({...basket[0],productCode:'Item'+i}));
+      renderBasket();window.pdfTest={images:0,pages:1};
+      window.jspdf={jsPDF:class{
+        addPage(){pdfTest.pages++}addImage(){pdfTest.images++}save(name){pdfTest.name=name}
+      }};
+      window.html2canvas=async (el,options)=>{
+        if(!pdfTest.images)await new Promise(done=>{window.resumeCapture=done;});
+        return {width:794,height:1123,toDataURL(){return 'mock';}};
+      };
+    });
+    await p.click('#btnQuotePreview');
+    const pages=await p.locator('#printArea .a4-page').count();
+    assert(pages>1);
+    assert.equal(await p.locator('#printArea .q-draft-mark').count(),pages);
+    await p.click('#quotePdf');await p.waitForFunction(()=>window.resumeCapture);
+    await p.evaluate(()=>closeQuotePreview());
+    assert(await p.locator('#quoteView').isVisible());assert(await p.locator('#quotePrint').isDisabled());
+    await p.evaluate(()=>resumeCapture());await p.waitForFunction(()=>!quotePdfBusy);
+    const pdf=await p.evaluate(()=>pdfTest);
+    assert.equal(pdf.images,pages);assert.equal(pdf.pages,pages);assert.match(pdf.name,/ฉบับร่าง.*\.pdf$/);
+    await p.keyboard.press('Escape');
+    assert.equal(await p.locator('#quoteView').isVisible(),false);
+    assert(await p.locator('#quoteModal').isVisible());assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Quotation continuous picker keeps the search and negotiated price while selecting or scanning more items',async()=>{
     const p=await pageFor('Quotation.html');
@@ -692,9 +823,9 @@ async function main(){
     await p.locator('.price-input').fill('100');await p.locator('.quote-qty').fill('0');await p.evaluate(()=>saveQuotationNow());
     assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='saveQuotation').length),0);assert.equal(await p.evaluate(()=>alerts.length),2);await p.close();
   });
-  await check('Quotation edit and direct print preserve saved price and historical customer',async()=>{
+  await check('Quotation edit and preview preserve saved price and historical customer',async()=>{
     const p=await pageFor('Quotation.html');await p.evaluate(()=>{quotations=[{id:'QT1',quoteNo:'QT 1',customerId:'DELETED',customerName:'Historical Buyer',customerAddress:'Historical Address',customerTaxId:'1234567890123',quoteDate:'2026-10-11',status:'ร่าง',items:[{productCode:'P1',productName:'Part',qty:2,unitPrice:125,costPrice:100}]}];window.print=()=>{};loadQuotationIntoBuild('QT1');});
-    assert.equal(await p.locator('.price-input').inputValue(),'125');await p.evaluate(()=>{setPrice('P1',250);printQuotation('QT1');});assert.equal(await p.locator('#printArea').isVisible(),false);assert.match(await p.locator('#printArea').textContent(),/Historical Buyer/);assert.match(await p.locator('#printArea').textContent(),/125\.00/);assert.equal(await p.evaluate(()=>basket[0].unitPrice),250);
+    assert.equal(await p.locator('.price-input').inputValue(),'125');await p.evaluate(()=>{setPrice('P1',250);printQuotation('QT1');});assert.equal(await p.locator('#printArea').isVisible(),true);assert.match(await p.locator('#printArea').textContent(),/Historical Buyer/);assert.match(await p.locator('#printArea').textContent(),/125\.00/);assert.equal(await p.evaluate(()=>basket[0].unitPrice),250);
     assert.match(await p.locator('#printArea').innerText(),/Historical Address/);assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Invoice saves across years, refreshes list only and saved preview; prevents double submit',async()=>{
@@ -1084,11 +1215,13 @@ async function main(){
   await check('Quote draft restores invalid raw input, negotiated prices and notes without submitting any write',async()=>{
     const p=await pageFor('Quotation.html');p.on('dialog',dialog=>dialog.accept());
     await p.waitForFunction(()=>syyDrafts.quotation.ready);
-    await p.evaluate(()=>{addToBasket('P1');setQty('P1','1.5');setPrice('P1','0');document.getElementById('inpNote').value='Recovered note';document.getElementById('selCustomer').value='C1';document.querySelector('.price-input').value='';syyDraftFlush();});
+    await p.evaluate(()=>{setQuoteDiscount(true);document.getElementById('inpDiscPct').value='7.5';addToBasket('P1');setQty('P1','1.5');setPrice('P1','0');document.getElementById('inpNote').value='Recovered note';document.getElementById('selCustomer').value='C1';document.querySelector('.price-input').value='';syyDraftFlush();});
     assert.equal(await p.evaluate(()=>Object.values(sessionStorage).some(v=>v.includes('test-token'))),false);
     await p.reload();await p.waitForFunction(()=>basket.length===1&&syyDrafts.quotation.ready&&!syyDrafts.quotation.recovering);
     assert.deepEqual(await p.evaluate(()=>[basket[0].qty,basket[0].unitPrice]),[1.5,0]);
     assert.equal(await p.locator('.price-input').inputValue(),'');assert.equal(await p.locator('#inpNote').inputValue(),'Recovered note');
+    assert.equal(await p.locator('#quoteDiscountMode').inputValue(),'yes');
+    assert.equal(await p.locator('#inpDiscPct').inputValue(),'7.5');
     assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='saveQuotation').length),0);assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Draft storage binds the authenticated account and role, expires after eight hours and excludes credentials',async()=>{
@@ -1161,7 +1294,7 @@ async function main(){
       Swal.fire=()=>Promise.resolve({isDismissed:true,dismiss:'close'});
       apiHold='';apiPending.shift()();
     });
-    await p.waitForFunction(()=>syyDrafts.quotation.reoffer===true);await p.evaluate(()=>syyDraftFlush());
+    await p.waitForFunction(()=>syyDrafts.quotation?.reoffer===true);await p.evaluate(()=>syyDraftFlush());
     const notes=()=>p.evaluate(()=>['draft','draft-early'].map(kind=>syyLocalGet(kind,'quotation')?.fields.inpNote));
     assert.deepEqual(await notes(),['Older draft','Newer draft']);
     await p.evaluate(()=>{
@@ -1435,7 +1568,8 @@ async function main(){
     const p=await pageFor('Quotation.html');await p.evaluate(()=>{
       quotations=[{id:'Q-PRINT',quoteNo:'QT 40',status:'ร่าง',quoteDate:'2026-10-11',validUntil:'2026-10-26',validDays:15,customerId:'C1',customerName:'ผู้ซื้อจากเอกสาร',customerBranch:'สาขาเดิม',customerAddress:'ที่อยู่เดิม',discPct:0,subtotal:2000,discAmount:0,vat:140,grandTotal:2140,
         items:Array.from({length:40},(_,i)=>({productCode:'P'+i,productName:'รายการ '+i+' '+('ชื่อภาษาไทยยาวมาก '.repeat(15)),qty:0.5,unitPrice:100,costPrice:50}))}];renderList();window.print=()=>{window.printInvoked=true;};
-    });await p.locator('#listBody .print').click();assert.equal(await p.evaluate(()=>printInvoked),true);assert.equal(await p.locator('#printArea').isVisible(),false);await p.emulateMedia({media:'print'});assert((await p.locator('#printArea .a4-page').count())>4);assert.match(await p.locator('#printArea').innerText(),/สาขาเดิม/);assert.match(await p.locator('#printArea').innerText(),/2,140/);
+    });await p.locator('#listBody .print').click();assert.equal(await p.evaluate(()=>!!window.printInvoked),false);
+    assert.equal(await p.locator('#printArea').isVisible(),true);await p.locator('#quotePrint').click();assert.equal(await p.evaluate(()=>printInvoked),true);await p.emulateMedia({media:'print'});assert((await p.locator('#printArea .a4-page').count())>4);assert.match(await p.locator('#printArea').innerText(),/สาขาเดิม/);assert.match(await p.locator('#printArea').innerText(),/2,140/);
     assert.equal(await p.locator('#printArea tbody tr').count(),40);for(const page of await p.locator('#printArea .a4-page').all())assert((await page.evaluate(el=>el.scrollHeight))<=1130);
     const pages=await p.locator('#printArea .a4-page').count();
     const pdf=await p.pdf({format:'A4',preferCSSPageSize:true});assert.equal((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length,pages);assert.deepEqual(p.errors,[]);await p.close();
@@ -1453,6 +1587,7 @@ async function main(){
       },{field,text});
       const calls=await p.evaluate(()=>apiCalls.length);
       await p.locator('#listBody .print').click();
+      await p.locator('#quotePrint').click();
       await p.emulateMedia({media:'print'});
       await p.evaluate(()=>document.fonts.ready);
       const pages=p.locator('#printArea .a4-page');
@@ -1475,6 +1610,7 @@ async function main(){
       assert.equal(await p.evaluate(()=>apiCalls.length),calls);
       await p.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
       await p.emulateMedia({media:'screen'});
+      await p.locator('#quoteBack').click();
     }
     assert.deepEqual(p.errors,[]);
     await p.close();
