@@ -105,11 +105,146 @@ function syyRegisterFreshness(options){
   });
   return {refresh:refresh};
 }
+// Each catalog owns its index. A replacement array can be garbage collected.
+var syyCatalogIndexes=new WeakMap();
+function syyCatalogIndex(rows){
+  var index=syyCatalogIndexes.get(rows);
+  if(index&&index.length===rows.length)return index;
+  var byCode=new Map();
+  rows.forEach(function(row){byCode.set(row.productCode||row.id,row);});
+  index={length:rows.length,byCode:byCode};
+  syyCatalogIndexes.set(rows,index);
+  return index;
+}
+function syyCatalogExact(rows,query,scope){
+  if(!query)return [];
+  var index=syyCatalogIndex(rows);
+  if(!index.exact){
+    index.exact=new Map();
+    rows.forEach(function(row){
+      [row.productCode,row.partNumber,row.barcode].forEach(function(value){
+        var key=String(value??'').trim().toLowerCase();
+        if(!key)return;
+        var matches=index.exact.get(key);
+        if(!matches)index.exact.set(key,[row]);
+        else if(matches[matches.length-1]!==row)matches.push(row);
+      });
+    });
+  }
+  return (index.exact.get(query)||[]).filter(function(row){return syyCatalogMatches(row,scope);});
+}
+function syyCatalogMatches(p,scope){
+  var stock=num(p.currentStock);
+  return !(scope[1]==='instock'&&stock<=0||scope[1]==='low'&&stock>num(p.minStock)||
+    scope[2]&&p.categoryName!==scope[2]||scope[3]&&p.partType!==scope[3]);
+}
+
+// Mount up to three batches. Preserve the same visible row when the opposite
+// end is recycled, including rows with wrapped names or chips.
+function syyResultWindow(list,batch,markup,changed){
+  var start=0,end=0,total=0;
+  list.style.overflowAnchor='none';
+  function paint(from,to){
+    if(from===start&&to===end)return;
+    var overlap=Math.max(start,from),anchor=overlap<Math.min(end,to)?list.children[overlap-start]:null;
+    var y=anchor?anchor.offsetTop-list.scrollTop:0;
+    if(!anchor){
+      list.innerHTML=markup(from,to);
+    }else{
+      if(from<start)list.insertAdjacentHTML('afterbegin',markup(from,start));
+      if(to>end)list.insertAdjacentHTML('beforeend',markup(end,to));
+      for(var i=start;i<from;i++)list.firstElementChild.remove();
+      for(var j=end;j>to;j--)list.lastElementChild.remove();
+      list.scrollTop=anchor.offsetTop-y;
+    }
+    start=from;end=to;
+    changed(end);
+    document.getElementById('resultCount').textContent='พบ '+total+' รายการ · แสดง '+
+      (start?(start+1)+'–'+end:end)+' รายการ'+(end<total?' · เลื่อนเพื่อดูเพิ่ม':'')+' · ใช้ ↑ ↓ แล้วกด Enter';
+  }
+  function next(){
+    if(end>=total)return;
+    paint(end-start>=batch*3?start+batch:start,Math.min(total,end+batch));
+  }
+  function prev(){
+    if(!start)return;
+    var from=Math.max(0,start-batch);
+    paint(from,Math.min(end,from+batch*3));
+  }
+  return {
+    get start(){return start;},
+    reset:function(size,limit){
+      start=end=0;total=size;
+      var to=Math.min(size,limit);
+      paint(Math.max(0,Math.ceil(to/batch)-3)*batch,to);
+    },
+    scroll:function(){
+      if(list.scrollTop<=160&&start)prev();
+      else if(list.scrollHeight-list.scrollTop-list.clientHeight<=160)next();
+    },
+    row:function(i){
+      if(i===start-1&&start)prev();
+      else if(i===end)next();
+      else if(i<start||i>=end){
+        var from=Math.max(0,Math.floor(i/batch)-1)*batch;
+        paint(from,Math.min(total,from+batch*3));
+      }
+      return list.children[i-start];
+    }
+  };
+}
+
+function syyCatalogScorer(includeLocation){
+  var fields=['productName','productCode','partNumber','barcode','brandName','categoryName','carModel'];
+  if(includeLocation)fields.push('zoneName','partType');
+  var memo=new WeakMap();
+  return function(p,terms){
+    var entry=memo.get(p);
+    if(!entry||!fields.every(function(key,i){return entry.raw[i]===p[key];})){
+      var raw=fields.map(function(key){return p[key];});
+      var text=raw.map(function(value){return String(value||'').toLowerCase();});
+      entry={raw:raw,hay:text.join(' | '),name:text[0],code:text[1],pn:text[2],barcode:text[3]};
+      memo.set(p,entry);
+    }
+    var score=num(p.currentStock)>0?5:0;
+    for(var i=0;i<terms.length;i++){
+      var t=terms[i];
+      if(!entry.hay.includes(t))return -1;
+      if(entry.code===t||entry.pn===t||entry.barcode===t)score+=100;
+      else if(entry.code.startsWith(t)||entry.pn.startsWith(t))score+=60;
+      else score+=entry.name.startsWith(t)?30:10;
+    }
+    return score;
+  };
+}
+var syyCompareProductNames;
+function syyCatalogResults(rows,scope,score){
+  var terms=scope[0]?scope[0].split(/\s+/):[],matches=[];
+  if(!syyCompareProductNames)syyCompareProductNames=new Intl.Collator('th').compare;
+  rows.forEach(function(p){
+    if(!syyCatalogMatches(p,scope))return;
+    var points=terms.length?score(p,terms):0;
+    if(points>=0)matches.push({p:p,points:points,available:num(p.currentStock)>0});
+  });
+  matches.sort(function(a,b){
+    return b.points-a.points||b.available-a.available||syyCompareProductNames(a.p.productName||'',b.p.productName||'');
+  });
+  return matches.map(function(item){return item.p;});
+}
+
 function syyApplyProductRows(rows,product,deleted){
+  syyCatalogIndexes.delete(rows);
   var code=product.productCode||product.id,index=rows.findIndex(function(p){return (p.productCode||p.id)===code;});
   if(deleted){if(index>=0)rows.splice(index,1);}else if(index>=0)rows[index]=Object.assign({},rows[index],product);else rows.push(Object.assign({},product));
 }
-function syyApplyStockRows(rows,stocks){(stocks||[]).forEach(function(stock){var row=rows.find(function(p){return (p.productCode||p.id)===stock.productCode;});if(row)row.currentStock=Number(stock.currentStock);});}
+function syyApplyStockRows(rows,stocks){
+  if(!stocks?.length)return;
+  var byCode=syyCatalogIndex(rows).byCode;
+  stocks.forEach(function(stock){
+    var row=byCode.get(stock.productCode);
+    if(row)row.currentStock=Number(stock.currentStock);
+  });
+}
 /* ── escape / format ── */
 function esc(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 // ★ ใช้แทน esc() เฉพาะตอนฝังค่าไว้ในสตริง JS ที่ครอบด้วย ' อยู่แล้ว (เช่น onclick="fn('...')")
@@ -331,6 +466,16 @@ function syyMountDateInputs(root){
     button.textContent='ปฏิทิน';button.setAttribute('aria-label','เปิดปฏิทิน พ.ศ.');
     button.setAttribute('aria-haspopup','dialog');
     button.onclick=function(){syyOpenDatePicker(input);};
+    if(input.readOnly){
+      input.setAttribute('aria-haspopup','dialog');
+      input.addEventListener('click',button.onclick);
+      input.addEventListener('keydown',function(event){
+        if(event.key==='Enter'||event.key===' '){
+          event.preventDefault();
+          if(!event.repeat)syyOpenDatePicker(input);
+        }
+      });
+    }
     input.before(wrap);wrap.append(input,button);
     input.addEventListener('input',function(){input.setCustomValidity('');});
     input.addEventListener('change',function(){
@@ -552,6 +697,17 @@ function syyStartLoading(element,options){
   }
   var targets=element===host?Array.from(host.children).filter(function(child){return child!==state.overlay;}):[element];targets.forEach(function(target){if(!state.targets.some(function(t){return t.element===target;})){state.targets.push({element:target,inert:target.inert});target.inert=true;}});
   state.count++;var done=false;return function(){if(done)return;done=true;if(--state.count)return;state.observer.disconnect();if(state.resize)state.resize.disconnect();if(state.scroll)host.removeEventListener('scroll',state.scroll);state.overlay.remove();host.style.minHeight=state.minHeight;host.classList.remove('syy-loading-host');if(state.busy===null)host.removeAttribute('aria-busy');else host.setAttribute('aria-busy',state.busy);state.targets.forEach(function(t){t.element.inert=t.inert;});syyLoadingRegions.delete(host);};
+}
+// Only race a slow initial catalog read. Never seed the full cache from a page.
+function syyCatalogPreview(options,pending,show){
+  return setTimeout(function(){
+    if(!pending()||syyCacheRecord('getAllProducts'+JSON.stringify([options]),syyReadPolicy('getAllProducts',[options])))return;
+    callApi('getProductCatalogPage',[{cursorMode:true,pageSize:100,includeImages:false,previewOnly:true}],function(page){
+      if(!pending()||!page?.cursorMode||!Array.isArray(page.products)||!page.products.length||
+        page.products.length>100||!page.products.every(p=>p&&typeof p.productCode==='string'&&p.productCode))return;
+      show(page.products);
+    },function(){},{loadingManaged:true,background:true,mayRun:pending});
+  },450);
 }
 function syyReadLoading(fn,args){
   var selectors={getBrands:'#tbodyMain',getCategories:'#tbodyMain',getVendorsFull:'#tbodyMain',getCustomersFull:'#tbodyMain',getCarsFull:'#tbodyMain',getZonesFull:'#tbodyMain',getAllProducts:'#productBody,#resultList',getProductCatalogPage:'#productBody',getQuotationPageData:'#listBody,#resultList',getQuotationListData:'#listBody',getTaxInvoicePageData:'#taxBody',getTaxInvoiceListData:'#taxBody',getDashboardBootstrap:'#dashChartSvgWrap,#dashCatBars,#dashFastMovers,#dashSlowMovers,#dashAging,#dashHealthBody',getStockMovementPage:'#mvBody',getBackupOverview:'#backupList',getActivityLog:'#logBody'};
@@ -1067,11 +1223,31 @@ function syyUnpackCatalog(data){
 function syyDecodeRead(data){data=syyUnpackCatalog(data);if(data&&data.products)data.products=syyUnpackCatalog(data.products);if(data&&data.movements&&data.movements.movementFormat===1){var packed=data.movements,allowed=['id','docNo','billNo','issueStatus','reversal','billCountDelta','type','productCode','productName','qty','hasQty','stockAfter','unitPrice','costPrice','hasUnitPrice','hasCostPrice','reason','refNo','note','user','timestamp','committedAt','businessDate'];if(!Array.isArray(packed.fields)||packed.fields.some(function(k){return !allowed.includes(k);})||!Array.isArray(packed.rows)||packed.rows.some(function(r){return !Array.isArray(r)||r.length!==packed.fields.length;}))throw Error('ข้อมูลประวัติไม่ครบ');data.movements=packed.rows.map(function(r){var m={};packed.fields.forEach(function(k,i){m[k]=r[i];});return m;});}return data;}
 // Disk snapshots only prepare a bootstrap. The authenticated server must
 // validate owner/session/version/age before the page displays these products.
+async function syyLookupDiskRead(key){
+  let stamp=await syyDiskCache.lookup(key);
+  // POS/overview can use the richer product projection, never the reverse.
+  // Keep its original timestamp and still validate the version with GAS.
+  if(key==='getAllProducts[{"compact":true}]'&&stamp&&!stamp.record){
+    const rich=await syyDiskCache.lookup('getAllProducts[{"compact":true,"includeImageStatus":true}]');
+    if(rich?.record&&rich.scope===stamp.scope&&JSON.stringify(rich.epochs)===JSON.stringify(stamp.epochs)){
+      try{
+        const catalog=JSON.parse(rich.record.raw);
+        if(catalog.fields.pop()==='hasImage'){
+          catalog.rows.forEach(row=>row.pop());
+          const raw=JSON.stringify(catalog);
+          if(syyDiskCache.eligible(key,raw))stamp={...stamp,record:{...rich.record,key,raw}};
+        }
+      }catch(ignored){}
+    }
+  }
+  return stamp;
+}
 function syyRestoreCatalog(done){
  var key='getAllProducts[{"compact":true}]';if(!syyEnsureCacheIdentity()){done(null);return;}
  var owner=syyCacheIdentity,policy=syyReadPolicy('getAllProducts',[{compact:true}]),record=syyCacheRecord(key,policy);
- function finish(r){try{if(owner!==syyCacheIdentity||!r||typeof r.version!=='string'){done(null);return;}var packed=JSON.parse(r.raw);if(!syyDiskCache.eligible(key,r.raw)){done(null);return;}done({products:syyUnpackCatalog(packed),section:{version:r.version,loadedAt:r.loadedAt},expiresAt:r.expiresAt});}catch(e){done(null);}}
- if(record){finish(record);return;}syyDiskCache.lookup(key).then(function(stamp){finish(stamp&&stamp.record);}).catch(function(){done(null);});
+ var epoch=syyCacheEpoch(policy.scopes);
+ function finish(r){try{if(!syyEnsureCacheIdentity()||owner!==syyCacheIdentity||epoch!==syyCacheEpoch(policy.scopes)||!r||typeof r.version!=='string'){done(null);return;}var packed=JSON.parse(r.raw);if(!syyDiskCache.eligible(key,r.raw)){done(null);return;}done({products:syyUnpackCatalog(packed),section:{version:r.version,loadedAt:r.loadedAt},expiresAt:r.expiresAt});}catch(e){done(null);}}
+ if(record){finish(record);return;}syyLookupDiskRead(key).then(function(stamp){finish(stamp&&stamp.record);}).catch(function(){done(null);});
 }
 function syySeedCatalog(packed,section,identity,sourceScopes,epoch){
  if(!packed||!section||typeof section.version!=='string'||!Number.isFinite(section.loadedAt))return;
@@ -1092,22 +1268,7 @@ function callApi(fnName,args,onSuccess,onFailure,options){
  if(policy)policy.scopes.forEach(function(s){syyCacheUsedScopes.add(s);});
  var identity=syyCacheIdentity,epoch=policy&&syyCacheEpoch(policy.scopes);
  if(policy&&canCache&&!record&&!force&&syyDiskCache.enabled&&syyDiskCache.eligible(key)&&!options.diskReady){
-   syyDiskCache.lookup(key).then(async function(stamp){
-     // POS/overview can use the richer product projection, never the reverse.
-     // Keep its original timestamp and still validate the version with GAS.
-     if(key==='getAllProducts[{"compact":true}]'&&stamp&&!stamp.record){
-       const rich=await syyDiskCache.lookup('getAllProducts[{"compact":true,"includeImageStatus":true}]');
-       if(rich?.record&&rich.scope===stamp.scope&&JSON.stringify(rich.epochs)===JSON.stringify(stamp.epochs)){
-         try{
-           const catalog=JSON.parse(rich.record.raw);
-           if(catalog.fields.pop()==='hasImage'){
-             catalog.rows.forEach(row=>row.pop());
-             const raw=JSON.stringify(catalog);
-             if(syyDiskCache.eligible(key,raw))stamp={...stamp,record:{...rich.record,key,raw}};
-           }
-         }catch(ignored){}
-       }
-     }
+   syyLookupDiskRead(key).then(function(stamp){
      syyEnsureCacheIdentity();
      if(identity!==syyCacheIdentity||epoch!==syyCacheEpoch(policy.scopes)){if(onFailure)onFailure({message:'ข้อมูลเปลี่ยนแปลงระหว่างโหลด กรุณาโหลดใหม่'});return;}
      if(stamp&&stamp.record){var saved=stamp.record;if(Array.isArray(saved.scopes)&&saved.scopes.join('|')===policy.scopes.join('|')&&typeof saved.version==='string'){saved.checkedAt=0;syyReadCache.set(key,saved);}}

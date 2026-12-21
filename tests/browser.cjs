@@ -831,6 +831,112 @@ async function main(){
     await p.locator('#qcName').fill('Mobile Buyer');const box=await p.locator('#quickCustomerModal .modal-box').boundingBox();assert(box.width<=390);
     await p.screenshot({path:path.join(output,'quotation-mobile-quick-add.png')});assert.deepEqual(p.errors,[]);await p.close();
   });
+  await check('POS safeguards: a slow catalog preview cannot be scanned, ordered or cached as the full list',async()=>{
+    const p=await context.newPage();const errors=[];p.on('pageerror',e=>errors.push(e.message));
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      apiHold='getAllProducts';
+      const prior=respond;
+      respond=(fn,...args)=>fn==='getProductCatalogPage'?{cursorMode:true,products:[{...fixtureProduct,productCode:'TEMP'}]}:prior(fn,...args);
+    }));
+    await p.goto('http://127.0.0.1:'+port+'/?file=StockIssue.html&role=staff');
+    await p.locator('.preview-row').waitFor({timeout:5000});
+    assert.equal(await p.locator('#resultList button').count(),0);
+    await p.locator('#searchInput').fill('TEMP');await p.keyboard.press('Enter');
+    assert.deepEqual(await p.evaluate(()=>[products.length,basket.length,results.length,alerts.length]),[0,0,0,0]);
+    await p.evaluate(()=>{apiHold='';apiPending.shift()();});
+    await p.waitForFunction(()=>!initialCatalogPending&&products.length>0);
+    assert.equal(await p.locator('.preview-row').count(),0);
+    assert.equal(await p.evaluate(()=>products.some(x=>x.productCode==='TEMP')),false);
+    await p.locator('#searchInput').fill('P1');await p.keyboard.press('Enter');
+    assert.equal(await p.evaluate(()=>basket[0].productCode),'P1');
+    assert.deepEqual(errors,[]);await p.close();
+  });
+  await check('POS safeguards: joining a pending image batch never replaces product or stock data',async()=>{
+    const p=await pageFor('StockIssue.html');
+    await p.evaluate(()=>{
+      clearTimeout(resultImageTimer);apiHold='getProductImageBatch';
+      const prior=respond;
+      respond=(fn,...args)=>fn==='getProductImageBatch'?{P1:{imageUrl:'https://example.invalid/one.png',productName:'Wrong',currentStock:999}}:prior(fn,...args);
+      products[0]._imageLoaded=false;
+      loadVisibleProductImages();openProductDetail('P1');
+    });
+    await p.waitForFunction(()=>apiPending.length>0);
+    assert.equal(await p.evaluate(()=>apiPending.length),1);
+    await p.evaluate(()=>{apiHold='';apiPending.shift()();});
+    await p.waitForFunction(()=>products[0]._imageLoaded);
+    assert.deepEqual(await p.evaluate(()=>[products[0].productName,products[0].currentStock,products[0].imageUrl]),['Test Part',10,'https://example.invalid/one.png']);
+    assert.deepEqual(p.errors,[]);await p.close();
+  });
+  await check('POS safeguards: keep an edited row, reject reduced or deleted stock and recover after a notification',async()=>{
+    const p=await pageFor('StockIssue.html');
+    await p.evaluate(()=>{addToBasket('P1');window.firstInput=document.querySelector('#basketLines input');});
+    await p.locator('#basketLines input').fill('1.2');
+    assert.match(await p.locator('#basketLines .b-sub').textContent(),/10 → 8\.8/);
+    await p.evaluate(()=>{syyApplyStockRows(products,[{productCode:'P1',currentStock:1}]);reconcileStockBasket();});
+    assert.equal(await p.locator('#btnConfirm').isDisabled(),true);
+    await p.keyboard.press('F4');
+    await p.evaluate(()=>{syyApplyStockRows(products,[{productCode:'P1',currentStock:2}]);reconcileStockBasket();});
+    assert.equal(await p.locator('#btnConfirm').isEnabled(),true);
+    assert.equal(await p.evaluate(()=>firstInput===document.querySelector('#basketLines input')),true);
+    await p.locator('#basketLines input').fill('3.5');
+    assert.equal(await p.locator('#btnConfirm').isDisabled(),true);
+    await p.evaluate(()=>{syyApplyStockRows(products,[{productCode:'P1',currentStock:4}]);reconcileStockBasket();});
+    assert.equal(await p.evaluate(()=>basket[0].qty),3.5);
+    assert.equal(await p.locator('#btnConfirm').isEnabled(),true);
+    await p.evaluate(()=>{syyApplyProductRows(products,{productCode:'P1'},true);reconcileStockBasket();});
+    await p.keyboard.press('F4');
+    assert.equal(await p.evaluate(()=>apiCalls.some(call=>call.fn==='issueStock')),false);
+    assert.deepEqual(p.errors,[]);await p.close();
+  });
+  await check('POS safeguards: recycling in both directions keeps the selected row and the checkout controls visible',async()=>{
+    for(const file of ['StockIssue.html','Quotation.html']){
+      const p=await pageFor(file);
+      if(file==='Quotation.html')await p.locator('#btnAddQuote').click();
+      await p.evaluate(()=>{
+        products=Array.from({length:1005},(_,i)=>({...fixtureProduct,productCode:'Q'+i,productName:'Part '+String(i).padStart(5,'0'),_imageLoaded:true}));
+        renderResults();
+      });
+      const list=p.locator('#resultList');
+      for(let end=200;end<=600;end+=100){
+        await list.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+        await p.waitForFunction(n=>resultRenderedCount===n,end,{timeout:2500});
+      }
+      assert.equal(await list.locator('.res-row').count(),300);
+      assert.match(await list.locator('.res-row').first().textContent(),/00300/);
+      await list.evaluate(el=>{el.scrollTop=0;});
+      await p.waitForFunction(()=>resultWindow.start===200,null,{timeout:2500});
+      assert.match(await list.locator('.res-row').first().textContent(),/00200/);
+      await p.evaluate(()=>{selIdx=200;moveSel(-1);});
+      assert.match(await list.locator('.sel').textContent(),/00199/);
+      if(file==='StockIssue.html'){
+        await p.evaluate(()=>{for(let i=0;i<15;i++)addToBasket('Q'+i);});
+        for(const width of [1024,1366,1920]){
+          await p.setViewportSize({width,height:768});
+          assert(await p.evaluate(()=>{
+            const area=document.querySelector('.basket-scroll'),btn=document.querySelector('#btnIssueInvoice');
+            return area.scrollHeight>area.clientHeight&&btn.getBoundingClientRect().bottom<=innerHeight&&document.body.scrollWidth<=innerWidth+1;
+          }),String(width));
+        }
+      }
+      assert.deepEqual(p.errors,[]);await p.close();
+    }
+  });
+  await check('POS basket F4 commits the focused quantity and blocks invalid counts',async()=>{
+    const p=await pageFor('StockIssue.html');
+    await p.evaluate(()=>{addToBasket('P1');apiHold='issueStock';});
+    const input=p.locator('#basketLines input').first();
+    for(const val of ['','0','-2','999999']){
+      await input.fill(val);
+      await input.press('F4');
+      assert.equal(await p.evaluate(()=>apiCalls.some(c=>c.fn==='issueStock')),false);
+    }
+    await input.fill('3');
+    await input.press('F4');
+    await p.waitForFunction(()=>apiCalls.some(c=>c.fn==='issueStock'));
+    assert.equal(await p.evaluate(()=>apiCalls.find(c=>c.fn==='issueStock').args[0].items[0].qty),3);
+    assert.match(await p.evaluate(()=>alerts.at(-1).html),/600/);
+    assert.deepEqual(p.errors,[]);await p.close();
+  });
   await check('Stock F4/double confirmation submits once and escapes hostile product names in Swal',async()=>{
     const p=await pageFor('StockIssue.html');
     await p.evaluate(()=>{products[0].productName='<img src=x onerror=alert(1)>';addToBasket('P1');window.confirmResolve=null;Swal.fire=o=>{alerts.push(o);return new Promise(resolve=>confirmResolve=resolve);};confirmIssue();confirmIssue();confirmIssue();});
@@ -1708,6 +1814,10 @@ async function main(){
     const p=await pageFor('Master_Products.html','staff',scoped);await p.waitForFunction(()=>syyDiskCache.stats.writes>0);
     const key=await p.evaluate(()=>Array.from(syyReadCache.keys()).find(k=>k.startsWith('getAllProducts')));
     assert((await p.evaluate(k=>syyDiskCache.lookup(k),key)).record);
+    const restored=await p.evaluate(()=>new Promise(resolve=>syyRestoreCatalog(resolve)));
+    assert.equal(restored.products.length,150);
+    assert.equal(restored.section.version,'product-disk-v1');
+    assert.equal(Object.hasOwn(restored.products[0],'hasImage'),false);
     await p.goto('http://127.0.0.1:'+port+'/?file=Master_Products.html&role=staff&hold=1');await p.waitForFunction(()=>apiPending.length===1);
     assert.equal(await p.evaluate(()=>productsCache.length),0);
     assert.equal(await p.evaluate(()=>apiRequests[0].metadata.version),'product-disk-v1');
@@ -1750,7 +1860,9 @@ async function main(){
       const old=respond;window.posVersion='v1';window.posRows=Array.from({length:131},(_,i)=>({...fixtureProduct,id:'P'+i,productCode:'P'+i,productName:'Part '+String(i).padStart(3,'0'),categoryName:i===130?'Oil':'Brakes'}));
       respond=(fn,args,meta)=>fn==='getAllProducts'?{__syyCache:1,version:posVersion,...(meta?.version===posVersion?{notModified:true}:{data:posRows})}:fn==='getProductImageBatch'?Object.fromEntries(args[0].map(id=>[id,{imageUrl:'',imageUrls:[]}])):old(fn,args,meta);loadProducts();
     });await p.waitForFunction(()=>!syyFreshState.busy);await p.selectOption('#filterCategory','Brakes');
-    await p.evaluate(()=>{appendResultRows(200);window.retainedRow=document.querySelector('#resultList .res-row');document.getElementById('resultList').scrollTop=120;window.retainedScroll=document.getElementById('resultList').scrollTop;});
+    await p.locator('#resultList').evaluate(el=>{el.scrollTop=el.scrollHeight;});
+    await p.waitForFunction(()=>resultRenderedCount===130);
+    await p.evaluate(()=>{window.retainedRow=document.querySelector('#resultList .res-row');document.getElementById('resultList').scrollTop=120;window.retainedScroll=document.getElementById('resultList').scrollTop;});
     await p.locator('#btnRefreshProducts').click();await p.waitForFunction(()=>!syyFreshState.busy);
     assert.equal(await p.locator('#filterCategory').inputValue(),'Brakes');assert.equal(await p.evaluate(()=>resultRenderedCount),130);assert(await p.evaluate(()=>retainedRow===document.querySelector('#resultList .res-row')));assert(await p.evaluate(()=>document.getElementById('resultList').scrollTop===retainedScroll));
     await p.evaluate(()=>{posVersion='v2';posRows[60].currentStock=99;});await p.locator('#btnRefreshProducts').click();await p.waitForFunction(()=>!syyFreshState.busy);assert.equal(await p.locator('#filterCategory').inputValue(),'Brakes');assert.equal(await p.evaluate(()=>products.find(x=>x.productCode==='P60').currentStock),99);
@@ -2202,7 +2314,15 @@ async function main(){
     assert.equal(await p.locator('#issueDay').getAttribute('data-max-date'),yesterday);
     assert.equal(await p.getByRole('button',{name:/เมื่อวาน|2 วันก่อน|7 วันก่อน/}).count(),0);
     assert.equal(await p.locator('#inpRefNo').count(),0);
-    await p.locator('#issueDay').fill(await p.evaluate(()=>thDate(businessDate())));
+    const dayField=p.locator('#issueDay');
+    assert.equal(await dayField.isEditable(),false);
+    await dayField.click();
+    await p.getByRole('dialog',{name:'เลือกวันที่ พ.ศ.'}).waitFor();
+    await p.keyboard.press('Escape');
+    await dayField.focus();
+    await p.keyboard.type('01012569');
+    assert.equal(await dayField.inputValue(),'');
+    await p.evaluate(()=>syySetDateInput(document.getElementById('issueDay'),businessDate()));
     await p.keyboard.press('F4');
     await p.locator('#pastFields').getByRole('button',{name:'เปิดปฏิทิน พ.ศ.'}).click();
     const calendar=p.getByRole('dialog',{name:'เลือกวันที่ พ.ศ.'});

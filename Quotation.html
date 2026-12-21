@@ -33,7 +33,7 @@
   .search-input{width:100%;border:2px solid #cbd5e1;border-radius:10px;padding:11px 14px 11px 38px;font-family:'Noto Sans Thai','Inter',system-ui,sans-serif;font-size:14px;outline:none;background:#fff;transition:.15s}
   .search-input:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(0,80,136,.12)}
   .result-list{display:flex;flex-direction:column;gap:6px;max-height:380px;overflow-y:auto;overscroll-behavior:contain;margin-top:4px}
-  .res-row{border:1px solid var(--line);border-radius:8px;padding:9px 11px;display:flex;gap:10px;align-items:center;background:#fff;cursor:pointer}
+  .res-row{flex:none;border:1px solid var(--line);border-radius:8px;padding:9px 11px;display:flex;gap:10px;align-items:center;background:#fff;cursor:pointer}
   .res-row:hover,.res-row.sel{border-color:var(--primary);background:#f0f9ff}
   .res-row.out{opacity:.6;cursor:not-allowed}
   .res-main{flex:1;min-width:0}
@@ -363,7 +363,7 @@ function loadPageData(yearParam, afterLoad, onError, forceFull) {
     if (data.products) {products = data.products;quotationRestoredCatalog=null;}
     else if(quotationRestoredCatalog){var section=data.sectionVersions&&data.sectionVersions.products;if(!section||section.version!==quotationRestoredCatalog.section.version||section.loadedAt!==quotationRestoredCatalog.section.loadedAt){failedLoad({message:'ไม่สามารถยืนยันข้อมูลสินค้า กรุณาลองใหม่'});return;}products=quotationRestoredCatalog.products;quotationRestoredCatalog=null;}
     if(data.sectionVersions)quotationSectionVersions=data.sectionVersions;
-    basket.forEach(function(item){var fresh=products.find(function(p){return p.productCode===item.productCode;});item.stock=fresh?num(fresh.currentStock):0;});updateBasketSummary();
+    basket.forEach(function(item){var fresh=syyCatalogIndex(products).byCode.get(item.productCode);item.stock=fresh?num(fresh.currentStock):0;});updateBasketSummary();
     quotations = data.quotations || [];
     if(documentPager)documentPager.reset(data.pageInfo,readInfo&&readInfo.manual);
     if (data.seller) sellerInfo = data.seller;
@@ -504,7 +504,7 @@ function onSearchInput() {
   selectedProductCode = null;
   selIdx = 0;
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(renderResults, 150);
+  searchTimer = setTimeout(renderResults, 60);
 }
 function onSearchKey(e) {
   if (e.isComposing || e.keyCode === 229 || !['ArrowDown','ArrowUp','Enter'].includes(e.key)) return;
@@ -519,11 +519,7 @@ function onSearchKey(e) {
   var query = document.getElementById('searchInput').value.trim();
   var scan = query.toLowerCase();
   var selected = selectedProductCode !== null && results[selIdx]?.productCode === selectedProductCode ? results[selIdx] : null;
-  var exact = !selected && scan ? results.filter(function(p) {
-    return [p.productCode,p.barcode,p.partNumber].some(function(value) {
-      return value != null && String(value).trim().toLowerCase() === scan;
-    });
-  }) : [];
+  var exact = selected ? [] : syyCatalogExact(products,scan,quoteResultScope());
   var chosen = selected || (exact.length === 1 ? exact[0] : results.length === 1 ? results[0] : null);
   if (chosen) {
     addToBasket(chosen.productCode);
@@ -539,12 +535,11 @@ function moveSel(delta) {
 }
 function selectQuoteResult(index, keepInView) {
   var list = document.getElementById('resultList');
-  var previous = list.children[selIdx];
+  var previous = list.children[selIdx-resultWindow.start];
   selIdx = index;
   selectedProductCode = results[index].productCode;
-  if (index >= resultRenderedCount) appendQuoteResultRows(resultRenderedCount + RESULT_BATCH_SIZE);
   previous?.classList.remove('sel');
-  var row = list.children[index];
+  var row = resultWindow.row(index);
   row.classList.add('sel');
   if (keepInView === false) return;
   var bounds = list.getBoundingClientRect(), item = row.getBoundingClientRect();
@@ -560,24 +555,7 @@ function quoteResultScope() {
   return [document.getElementById('searchInput').value.toLowerCase().trim(), stockFilter,
     document.getElementById('filterCategory').value, document.getElementById('filterPartType').value];
 }
-function stockRank(p) { return num(p.currentStock) > 0 ? 0 : 1; } // มีของ (0) ขึ้นก่อน หมด (1)
-function scoreProduct(p, terms) {
-  var code = String(p.productCode || '').toLowerCase();
-  var pn   = String(p.partNumber  || '').toLowerCase();
-  var bc   = String(p.barcode     || '').toLowerCase();
-  var hay  = [p.productName, p.productCode, p.partNumber, p.barcode, p.brandName, p.categoryName, p.carModel]
-               .map(function (x) { return String(x || '').toLowerCase(); }).join(' | ');
-  for (var i = 0; i < terms.length; i++) { if (hay.indexOf(terms[i]) === -1) return -1; }
-  var s = 0;
-  terms.forEach(function (t) {
-    if (code === t || pn === t || (bc && bc === t)) s += 100;
-    else if (code.indexOf(t) === 0 || pn.indexOf(t) === 0) s += 60;
-    else if (String(p.productName || '').toLowerCase().indexOf(t) === 0) s += 30;
-    else s += 10;
-  });
-  if (num(p.currentStock) > 0) s += 5;
-  return s;
-}
+var scoreProduct=syyCatalogScorer(false);
 
 function renderResults() {
   clearTimeout(searchTimer);
@@ -589,39 +567,12 @@ function renderResults() {
     selectedProductCode = null;
     selIdx = 0;
   }
-  var [q, stock, category, partType] = scope;
-  var terms = q ? q.split(/\s+/) : [];
   var listEl  = document.getElementById('resultList');
   var countEl = document.getElementById('resultCount');
   var limit = changed ? RESULT_BATCH_SIZE : Math.max(RESULT_BATCH_SIZE, resultRenderedCount);
   var scrollTop = changed ? 0 : listEl.scrollTop;
 
-  var pool = products.filter(function (p) {
-    var st = num(p.currentStock);
-    if (stock === 'instock' && st <= 0) return false;
-    if (stock === 'low' && st > num(p.minStock)) return false;
-    if (partType && p.partType !== partType) return false;
-    if (category && p.categoryName !== category) return false;
-    return true;
-  });
-
-  if (terms.length) {
-    results = pool.map(function (p) { return { p: p, s: scoreProduct(p, terms) }; })
-                  .filter(function (x) { return x.s >= 0; })
-                  .sort(function (a, b) {
-                    if (b.s !== a.s) return b.s - a.s;
-                    var r = stockRank(a.p) - stockRank(b.p);
-                    if (r !== 0) return r;
-                    return String(a.p.productName || '').localeCompare(String(b.p.productName || ''), 'th');
-                  })
-                  .map(function (x) { return x.p; });
-  } else {
-    results = pool.slice().sort(function (a, b) {
-      var r = stockRank(a) - stockRank(b);
-      if (r !== 0) return r;
-      return String(a.productName || '').localeCompare(String(b.productName || ''), 'th');
-    });
-  }
+  results=syyCatalogResults(products,scope,scoreProduct);
   if (selectedProductCode !== null) {
     selIdx = results.findIndex(function(p) { return p.productCode === selectedProductCode; });
     if (selIdx < 0) selectedProductCode = null;
@@ -629,6 +580,7 @@ function renderResults() {
   if (selIdx < 0 || selIdx >= results.length) selIdx = 0;
 
   listEl.replaceChildren();
+  resultWindow=null;
   resultRenderedCount = 0;
   if (!products.length) { countEl.innerText = 'ยังไม่มีข้อมูลสินค้าในระบบ'; return; }
   if (!results.length) {
@@ -636,20 +588,14 @@ function renderResults() {
     listEl.innerHTML = '<div style="padding:10px;font-size:12.5px;color:var(--faint)">📭 ลองพิมพ์เฉพาะรหัส P/N หรือลดตัวกรองลง</div>';
     return;
   }
-  appendQuoteResultRows(Math.max(limit, selIdx + 1));
+  resultWindow=syyResultWindow(listEl,RESULT_BATCH_SIZE,quoteResultMarkup,function(end){resultRenderedCount=end;});
+  resultWindow.reset(results.length,Math.max(limit, selIdx+1));
   listEl.scrollTop = scrollTop;
 }
-function onResultListScroll() {
-  var list = document.getElementById('resultList');
-  if (list.scrollHeight - list.scrollTop - list.clientHeight <= 160) {
-    appendQuoteResultRows(resultRenderedCount + RESULT_BATCH_SIZE);
-  }
-}
-function appendQuoteResultRows(limit) {
-  var start = resultRenderedCount, end = Math.min(results.length, limit);
-  if (start >= end) return;
-  var list = document.getElementById('resultList');
-  list.insertAdjacentHTML('beforeend', results.slice(start, end).map(function (p, localIndex) {
+var resultWindow;
+function onResultListScroll(){resultWindow?.scroll();}
+function quoteResultMarkup(start,end){
+  return results.slice(start,end).map(function (p, localIndex) {
     var i = start + localIndex;
     var st = num(p.currentStock), mn = num(p.minStock);
     var stCls = st <= 0 ? 'badge-mute' : (st <= mn ? 'badge-danger' : 'badge-ok');
@@ -675,16 +621,13 @@ function appendQuoteResultRows(limit) {
       '</div>' +
       '<button class="btn-add-mini" type="button" onclick="event.stopPropagation();addToBasket(\'' + escJs(p.productCode) + '\')">+ เพิ่มสินค้า</button>' +
     '</div>';
-  }).join(''));
-  resultRenderedCount = end;
-  document.getElementById('resultCount').textContent = 'พบ ' + results.length + ' รายการ · แสดง ' + end +
-    ' รายการ' + (end < results.length ? ' · เลื่อนเพื่อดูเพิ่ม' : '') + ' · ใช้ ↑ ↓ แล้วกด Enter';
+  }).join('');
 }
 
 /* ═══ ตะกร้ารายการ ═══ */
 function addToBasket(code) {
   if (quotationSaving) return;
-  var p = products.find(function (x) { return x.productCode === code; });
+  var p = syyCatalogIndex(products).byCode.get(code);
   if (!p) return;
   var line = basket.find(function (b) { return b.productCode === code; });
   if (line) { line.qty += 1; }
@@ -695,7 +638,7 @@ function addToBasket(code) {
     });
   }
   var index = results.findIndex(function(p) { return p.productCode === code; });
-  if (index >= 0 && index < resultRenderedCount) selectQuoteResult(index, false);
+  if (resultWindow && index >= resultWindow.start && index < resultRenderedCount) selectQuoteResult(index, false);
   renderBasket();
   focusQuoteSearch(true);
 }
@@ -831,7 +774,7 @@ function loadQuotationIntoBuild(docId,discard) {
   editingQuoteVersion = q.updateTime || "";
   quoteRequestId = "";
   basket = (q.items || []).map(function (it) {
-    var p = products.find(function (x) { return x.productCode === it.productCode; });
+    var p = syyCatalogIndex(products).byCode.get(it.productCode);
     return { productCode: it.productCode, productName: it.productName, partNumber: it.partNumber || '',
              barcode: p ? (p.barcode || '') : '',
              qty: it.qty, unitPrice: it.unitPrice, costPrice: it.costPrice, stock: p ? num(p.currentStock) : 0 };
@@ -1255,13 +1198,13 @@ function confirmDeleteQuotation(docId) {
 </script>
 <script>
 syyRegisterFreshness({reload:function(){loadPageData(currentPageYear,null,null,true);},canRefresh:function(){return !quickCustomerSaving && !quotationSaving && (!documentPager||documentPager.canRefresh());},
-  stock:function(stocks){syyApplyStockRows(products,stocks);basket.forEach(function(line){var p=products.find(function(x){return x.productCode===line.productCode;});if(p)line.stock=num(p.currentStock);});renderResults();updateBasketSummary();},
+  stock:function(stocks){syyApplyStockRows(products,stocks);basket.forEach(function(line){var p=syyCatalogIndex(products).byCode.get(line.productCode);if(p)line.stock=num(p.currentStock);});renderResults();updateBasketSummary();},
   product:function(product,deleted){syyApplyProductRows(products,product,deleted);buildCategoryFilter();renderResults();}});
 </script>
 <script>
 syyOnReady(function(){syyDraftRegister('quotation',{
  capture:function(){return {fields:syyQuoteDraftFields(),basket:basket.map(function(b){return {productCode:b.productCode,productName:b.productName,partNumber:b.partNumber,qty:b.qty,unitPrice:b.unitPrice,costPrice:b.costPrice};}),raw:Array.from(document.querySelectorAll('#itemBasket .item-basket-row')).map(function(row){return {qty:row.querySelector('.quote-qty').value,price:row.querySelector('.price-input').value};}),editingDocId:editingDocId,updateTime:editingQuoteVersion,requestId:quoteRequestId,customerOption:document.getElementById('selCustomer').selectedOptions[0]?.text||'',quoteBadge:document.getElementById('qtNoBadge').textContent,unknown:!!syyUnknownWrites.saveQuotation};},
- restore:function(d){if(!d||!Array.isArray(d.basket)||d.basket.length>200)return;editingDocId=d.editingDocId||null;editingQuoteVersion=d.updateTime||"";quoteRequestId=d.requestId||"";basket=d.basket.map(function(b){var p=products.find(function(x){return x.productCode===b.productCode;});return Object.assign({},b,{stock:p?num(p.currentStock):0});});renderBasket();var customer=document.getElementById('selCustomer'),customerId=d.fields&&d.fields.selCustomer;if(customerId&&!Array.from(customer.options).some(function(o){return o.value===customerId;}))customer.add(new Option(d.customerOption||'ลูกค้าในร่างเดิม',customerId));syyWriteFields(d.fields);document.getElementById('qtNoBadge').textContent=d.quoteBadge||'ร่างที่กู้คืน (ยังไม่บันทึก)';Array.from(document.querySelectorAll('#itemBasket .item-basket-row')).forEach(function(row,i){if(d.raw&&d.raw[i]){row.querySelector('.quote-qty').value=d.raw[i].qty;row.querySelector('.price-input').value=d.raw[i].price;}});showQuoteEditor();if(d.unknown){syyUnknownWrites.saveQuotation=true;syyLockUnknownWrite('saveQuotation');}}
+ restore:function(d){if(!d||!Array.isArray(d.basket)||d.basket.length>200)return;editingDocId=d.editingDocId||null;editingQuoteVersion=d.updateTime||"";quoteRequestId=d.requestId||"";basket=d.basket.map(function(b){var p=syyCatalogIndex(products).byCode.get(b.productCode);return Object.assign({},b,{stock:p?num(p.currentStock):0});});renderBasket();var customer=document.getElementById('selCustomer'),customerId=d.fields&&d.fields.selCustomer;if(customerId&&!Array.from(customer.options).some(function(o){return o.value===customerId;}))customer.add(new Option(d.customerOption||'ลูกค้าในร่างเดิม',customerId));syyWriteFields(d.fields);document.getElementById('qtNoBadge').textContent=d.quoteBadge||'ร่างที่กู้คืน (ยังไม่บันทึก)';Array.from(document.querySelectorAll('#itemBasket .item-basket-row')).forEach(function(row,i){if(d.raw&&d.raw[i]){row.querySelector('.quote-qty').value=d.raw[i].qty;row.querySelector('.price-input').value=d.raw[i].price;}});showQuoteEditor();if(d.unknown){syyUnknownWrites.saveQuotation=true;syyLockUnknownWrite('saveQuotation');}}
 });});
 </script>
 <script>

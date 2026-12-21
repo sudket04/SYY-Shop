@@ -136,7 +136,11 @@ body[data-syy-layout] table th{font-size:14px}
 .stat .clear{position:absolute;right:8px;bottom:7px;font-size:10.5px;color:var(--primary)}
 
 /* ── ตาราง: หัวสีอ่อน, hover ไม่ทำให้แถวขยับ ── */
-.table-wrap{overflow:auto;max-height:calc(100dvh - 220px);overscroll-behavior:contain;scrollbar-gutter:stable;border-radius:0 0 var(--r) var(--r);scroll-padding-block:8px}
+.table-wrap{overflow:auto;max-height:calc(100dvh - 220px);overscroll-behavior:contain;scrollbar-gutter:stable;border-radius:0 0 var(--r) var(--r);scroll-padding-block:calc(var(--hit) + 8px) 8px}
+.table-wrap:focus-within{box-shadow:inset 0 0 0 1px var(--primary-line)}
+.table-wrap thead th{box-shadow:inset 0 -1px var(--line)}
+.table-wrap tbody tr:focus-within>td{background-color:var(--primary-soft)}
+.table-wrap td :is(button,a,input){scroll-margin-block:4px}
 table{width:100%;border-collapse:separate;border-spacing:0;font-size:14px;table-layout:auto;font-variant-numeric:tabular-nums}
 .table-wrap table.table-compact,.table-container table.table-compact{width:100%;min-width:min(100%,720px)}
 .table-wrap table.table-standard,.table-container table.table-standard{width:100%;min-width:840px}

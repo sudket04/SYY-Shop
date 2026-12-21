@@ -876,17 +876,11 @@
     // Race only slow, cold loads with one bounded query. A late preview may
     // never overwrite a complete catalog, a changed session or a local edit.
     function pending(){return sequence===productLoadSequence&&productLoading&&!productCatalogLoaded&&revision===syyDataRevision();}
-    const previewTimer=setTimeout(function(){
-      if(!pending()||currentPage>1||syyCacheRecord('getAllProducts[{"compact":true,"includeImageStatus":true}]',
-        syyReadPolicy('getAllProducts',[{compact:true,includeImageStatus:true}])))return;
-      callApi('getProductCatalogPage',[{cursorMode:true,pageSize:100,includeImages:false,previewOnly:true}],function(page){
-        if(!pending()||!page?.cursorMode||!Array.isArray(page.products)||!page.products.length||
-          page.products.length>100||!page.products.every(p=>p&&typeof p.productCode==='string'&&p.productCode))return;
-        finishLoading();
-        productsCache=page.products;indexProducts();productPreview=true;filterAndRenderTable();
-        syyRecordViewTiming('productPreview',started,performance.now(),productsCache.length);
-      },function(){},{loadingManaged:true,background:true,mayRun:pending});
-    },450);
+    const previewTimer=syyCatalogPreview({compact:true,includeImageStatus:true},()=>pending()&&currentPage<=1,function(rows){
+      finishLoading();
+      productsCache=rows;indexProducts();productPreview=true;filterAndRenderTable();
+      syyRecordViewTiming('productPreview',started,performance.now(),productsCache.length);
+    });
     tbody.setAttribute('aria-busy','true');document.getElementById('btnPrevPage').disabled=true;document.getElementById('btnNextPage').disabled=true;updateProductRecordCounts('กำลังโหลด');
     callApi('getAllProducts',[{compact:true,includeImageStatus:true}],function(rows){
       finishLoading();
