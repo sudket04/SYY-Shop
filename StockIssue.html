@@ -84,18 +84,30 @@
   .res-row{border:1px solid var(--line);border-radius:10px;padding:11px 13px;display:flex;gap:12px;align-items:center;background:#fff;cursor:pointer}
   .res-row:hover{border-color:#94a3b8}
   .res-row.sel{border-color:var(--primary);box-shadow:inset 3px 0 0 var(--primary);background:#f0f9ff}
-  .res-row.out{background:var(--bg);opacity:.75;cursor:not-allowed}
+  .res-row.out{background:var(--bg)}
   .res-main{flex:1;min-width:0}
   .res-name{font-size:14px;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
-  .res-chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}
+  .res-specs{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;margin-top:5px;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+  button.res-name{font-family:inherit;background:transparent;border:0;padding:0;text-align:start;cursor:pointer}
+  button.res-name:hover{text-decoration:underline}
   .res-side{text-align:right;flex-shrink:0}
-  .res-price{font-size:16px;font-weight:600;color:var(--ok)}
+  .res-price{font-size:16px;font-weight:650;color:var(--ink);font-variant-numeric:tabular-nums}
   .btn-add{background:var(--primary-soft);color:var(--primary);border:none;border-radius:8px;padding:9px 14px;font-size:13px;font-weight:600;cursor:pointer;font-family:'Noto Sans Thai','Inter',system-ui,sans-serif;flex-shrink:0}
   .btn-add:hover:not(.is-disabled){background:#d6e6f5}
   /* Stock availability retains the same muted button even on the selected row. */
   .btn-add.is-disabled,
   .res-row.sel .btn-add.is-disabled{background:var(--line-soft);color:var(--faint);cursor:not-allowed}
-  @media(max-width:640px){.res-row{flex-wrap:wrap}.res-main{flex:1 1 calc(100% - 64px)}.res-side{margin-left:auto}.btn-add{min-height:44px}}
+  #resultList{container-type:inline-size}
+  #resultList .res-row{display:grid;grid-template-columns:44px minmax(0,1fr) auto auto;gap:8px 12px}
+  .res-image{width:44px;height:44px;display:grid;place-items:center;border-radius:8px;background:var(--line-soft);color:var(--muted)}
+  .res-image:empty::before{content:'—'}
+  .res-image img{width:100%;height:100%;object-fit:contain}
+  @container(max-width:490px){
+    #resultList .res-row{grid-template-columns:44px minmax(0,1fr) auto}
+    #resultList .res-main{grid-column:2/-1}
+    #resultList .res-side{grid-column:2;text-align:start}
+    #resultList .btn-add{min-height:44px}
+  }
 
   .code-badge{font-family:'Courier New',monospace;font-size:11px;font-weight:700;color:var(--primary);background:var(--primary-soft);border:1px solid var(--primary-line);border-radius:6px;padding:2px 8px}
   .pn-badge{font-family:'Courier New',monospace;font-size:11px;color:#475569;background:var(--line-soft);border:1px solid var(--line);border-radius:6px;padding:2px 8px}
@@ -577,10 +589,7 @@
       if(!active.length)return;
       finishLoading();
       var list=document.getElementById('resultList');
-      list.innerHTML=active.map(function(p){
-        return '<div class="res-row preview-row"><div class="res-main"><div class="res-name">'+esc(p.productName)+
-          '</div><span class="code-badge">'+esc(p.productCode)+'</span></div><span class="res-price">'+money(num(p.sellingPrice))+'</span></div>';
-      }).join('');
+      list.innerHTML=active.map(p=>issueProductRow(p,false,true)).join('');
       document.getElementById('resultCount').textContent='ตัวอย่าง '+active.length+' รายการ · รอข้อมูลครบก่อนเลือกสินค้า';
       syyRecordViewTiming('stockPreview',started,renderStarted,active.length);
     });
@@ -686,40 +695,28 @@
   }
 
   var resultWindow;
+  function resultThumbnail(url){
+    if(!/^https:\/\//i.test(url))return '';
+    return '<img src="'+esc(url)+'" alt="" loading="lazy" decoding="async" width="44" height="44" onerror="this.remove()">';
+  }
+  function issueProductRow(p,selected,preview){
+    var stock=num(p.currentStock),low=stock<=num(p.minStock);
+    var stockLabel=stock<=0?'หมด (0)':(low?'เหลือ '+stock+' · ต่ำกว่าขั้นต่ำ':'คงเหลือ '+stock);
+    var stockClass=stock<=0?'badge-mute':(low?'badge-danger':'badge-ok');
+    var typeClass=p.partType==='แท้'?'part-genuine':p.partType==='เทียบ'?'part-copy':'';
+    var type=typeClass?'<span class="part-badge '+typeClass+'">'+esc(p.partType)+'</span>':'';
+    var name=esc(p.productName||p.productCode);
+    var action=preview?'':' onclick="openProductDetail(\''+escJs(p.productCode)+'\')"';
+    var title=preview?'<span class="res-name">'+name+'</span>':'<button class="res-name" type="button">'+name+'</button>';
+    var add=preview?'':'<button type="button" class="btn-add'+(stock<=0?' is-disabled':'')+'" onclick="event.stopPropagation();addToBasket(\''+escJs(p.productCode)+'\')">'+(stock<=0?'หมด':'+ เพิ่มสินค้า')+'</button>';
+    return '<div data-product-code="'+esc(p.productCode)+'" class="res-row'+(preview?' preview-row':'')+(selected?' sel':'')+(stock<=0?' out':'')+'"'+action+'>'+
+      '<span class="res-image" aria-hidden="true">'+resultThumbnail(p.imageUrl)+'</span>'+
+      '<div class="res-main">'+title+'<div class="res-specs"><span>P/N '+esc(p.partNumber||'—')+'</span>'+type+'</div></div>'+
+      '<div class="res-side"><div class="res-price">'+money(p.sellingPrice)+'</div>'+
+      '<span class="stock-badge badge '+stockClass+'">'+stockLabel+'</span></div>'+add+'</div>';
+  }
   function resultMarkup(start,end){
-    return results.slice(start,end).map(function (p, localIndex) {
-      var i=start+localIndex;
-      var st = num(p.currentStock), mn = num(p.minStock);
-      var stCls = st <= 0 ? 'badge-mute' : (st <= mn ? 'badge-danger' : 'badge-ok');
-      var stTxt = st <= 0 ? 'หมด (0)' : (st <= mn ? 'เหลือ ' + st + ' · ต่ำกว่าขั้นต่ำ' : 'คงเหลือ ' + st);
-      var partTxt = p.partType === 'แท้' ? '<span class="part-badge part-genuine">แท้</span>'
-                  : p.partType === 'เทียบ' ? '<span class="part-badge part-copy">เทียบ</span>' : '';
-      return '<div data-product-code="'+esc(p.productCode)+'" class="res-row ' + (i === selIdx ? 'sel ' : '') + (st <= 0 ? 'out' : '') + '" onclick="openProductDetail(\'' + escJs(p.productCode) + '\')">' +
-        '<span class="res-image">'+(p.imageUrl ? '<img src="' + esc(p.imageUrl) + '" alt="" loading="lazy" style="width:40px;height:40px;object-fit:contain;border-radius:8px;border:1px solid var(--line);flex-shrink:0" onerror="this.remove()">' : '')+'</span>' +
-        '<div class="res-main">' +
-          '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
-            '<span class="res-name">' + esc(p.productName) + '</span>' + partTxt +
-          '</div>' +
-          '<div class="res-chips">' +
-            '<span class="code-badge">' + esc(p.productCode) + '</span>' +
-            (p.partNumber ? '<span class="pn-badge">P/N ' + esc(p.partNumber) + '</span>' : '') +
-            (p.barcode ? '<span class="bc-badge">🔖 ' + esc(p.barcode) + '</span>' : '') +
-            (p.brandName ? '<span class="brand-chip">🏷️ ' + esc(p.brandName) + '</span>' : '') +
-            (p.zoneName ? '<span class="zone-chip">📦 ' + esc(p.zoneName) + '</span>' : '') +
-            (p.carModel ? '<span class="model-chip" title="' + esc(p.carModel) + '">' + esc(p.carModel) + '</span>' : '') +
-          '</div>' +
-        '</div>' +
-        '<div class="res-side">' +
-          '<div class="res-price">' + money(p.sellingPrice) + '</div>' +
-          '<span class="stock-badge badge ' + stCls + '">' + stTxt + '</span>' +
-        '</div>' +
-        // ★ คลิกแถว = เปิดดูรายละเอียด, คลิกปุ่มนี้เท่านั้น = เพิ่มลงตะกร้า (stopPropagation กันไม่ให้เปิด
-        //   รายละเอียดซ้อนตามมาด้วย) — ตั้งใจไม่ใส่ attribute disabled จริงตอน "หมด" เพราะปุ่ม disabled
-        //   จะกลืน click event ทั้งหมด ทำให้กดแล้วไม่มีอะไรเกิดขึ้นเลยแทนที่จะได้เห็นข้อความ "สินค้าหมด"
-        //   ที่ addToBasket() เตือนไว้อยู่แล้ว — ใช้ class .is-disabled ทำแค่สีจางลงพอ
-        '<button class="btn-add' + (st <= 0 ? ' is-disabled' : '') + '" type="button" onclick="event.stopPropagation(); addToBasket(\'' + escJs(p.productCode) + '\')">' + (st <= 0 ? 'หมด' : '+ เพิ่มสินค้า') + '</button>' +
-      '</div>';
-    }).join('');
+    return results.slice(start,end).map((p,offset)=>issueProductRow(p,start+offset===selIdx,false)).join('');
   }
   function scheduleResultImages(){clearTimeout(resultImageTimer);if(!syyApplyingNotification)resultImageTimer=setTimeout(loadVisibleProductImages,200);}
   function onResultListScroll(){
@@ -754,18 +751,17 @@
     callApi('getProductImageBatch',[missing.map(function(p){return p.productCode;})],function(images){
       release();
       if(source!==products||!images)return;
-      var children=document.getElementById('resultList').children;
+      // The mounted window is bounded even when the local catalog contains 10,000 products.
+      var slots=new Map(Array.from(document.querySelectorAll('#resultList [data-product-code]'),
+        row=>[row.dataset.productCode,row.querySelector('.res-image')]));
       missing.forEach(function(p){
         var image=images[p.productCode];
         if(!image||syyCatalogIndex(products).byCode.get(p.productCode)!==p)return;
         p.imageUrl=/^https:\/\//i.test(image.imageUrl)?image.imageUrl:'';
         p._imageLoaded=true;
         if(!p.imageUrl)return;
-        var index=resultWindow?results.indexOf(p,resultWindow.start):-1;
-        if(index>=0&&index<resultRenderedCount){
-          var slot=children[index-resultWindow.start]?.querySelector('.res-image');
-          if(slot)slot.innerHTML='<img src="'+esc(p.imageUrl)+'" alt="" loading="lazy" width="40" height="40" onerror="this.remove()">';
-        }
+        var slot=slots.get(p.productCode);
+        if(slot)slot.innerHTML=resultThumbnail(p.imageUrl);
         if(showing(p))document.getElementById('pdImgBox').innerHTML='<img src="'+esc(p.imageUrl)+'" alt="" style="width:100%;height:100%;object-fit:contain" onerror="pdImgFallback()">';
       });
     },function(){

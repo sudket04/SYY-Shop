@@ -982,6 +982,24 @@ async function main(){
     assert.equal(await p.evaluate(()=>basket[0].productCode),'P1');
     assert.deepEqual(errors,[]);await p.close();
   });
+  await check('POS compact rows show sale fields, keep extra details searchable, and reserve the image slot',async()=>{
+    const p=await pageFor('StockIssue.html');
+    await p.evaluate(()=>{
+      products=[{...fixtureProduct,partType:'แท้',brandName:'Fixture Brand',zoneName:'Fixture Zone',carModel:'Fixture Model'}];
+      renderResults();
+    });
+    const row=p.locator('#resultList [data-product-code="P1"]');
+    await p.fill('#searchInput','123');
+    await row.waitFor();
+    const label=await row.innerText();
+    for(const value of ['Test Part','P/N PN1','แท้','คงเหลือ 10','200'])assert(label.includes(value),label);
+    assert.doesNotMatch(label,/Fixture (Brand|Zone|Model)|123/);
+    const slot=await row.locator('.res-image').boundingBox();assert.equal(slot.width,44);assert.equal(slot.height,44);
+    await row.getByRole('button',{name:'Test Part'}).press('Enter');
+    await p.waitForSelector('#productDetailModal.active');
+    assert.match(await p.locator('#pdFieldGrid').innerText(),/Fixture Zone/);
+    assert.equal(await p.evaluate(()=>basket.length),0);assert.deepEqual(p.errors,[]);await p.close();
+  });
   await check('POS safeguards: joining a pending image batch never replaces product or stock data',async()=>{
     const p=await pageFor('StockIssue.html');
     await p.evaluate(()=>{
