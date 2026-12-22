@@ -1016,6 +1016,48 @@ async function main(){
     assert.deepEqual(await p.evaluate(()=>[products[0].productName,products[0].currentStock,products[0].imageUrl]),['Test Part',10,'https://example.invalid/one.png']);
     assert.deepEqual(p.errors,[]);await p.close();
   });
+  await check('POS product images stay within their frames and open the shared gallery without extra reads',async()=>{
+    const p=await pageFor('StockIssue.html');
+    const photos=['https://pos-images.invalid/tall.svg','https://pos-images.invalid/wide.svg'];
+    await p.route('https://pos-images.invalid/*',route=>{
+      const wide=route.request().url().endsWith('wide.svg');
+      return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="'+(wide?2500:180)+'" height="'+(wide?180:2500)+'"><rect width="100%" height="100%" fill="navy"/></svg>'});
+    });
+    await p.evaluate((urls)=>{
+      clearTimeout(resultImageTimer);
+      const previous=respond;
+      respond=(name,...args)=>name==='getProductImageBatch'
+        ? {P1:{imageUrl:urls[1],imageUrls:urls}}
+        : previous(name,...args);
+      products[0]._imageLoaded=false;
+      openProductDetail('P1');
+    },photos);
+    const opener=p.locator('#pdImgOpen'),viewer=p.locator('#productImageViewer');
+    await opener.waitFor();
+    const fit=async selector=>await p.locator(selector).evaluate(img=>{
+      const frame=img.parentElement.getBoundingClientRect(),box=img.getBoundingClientRect();
+      return box.left>=frame.left&&box.right<=frame.right&&box.top>=frame.top&&box.bottom<=frame.bottom;
+    });
+    for(const width of [1365,390,320]){
+      await p.setViewportSize({width,height:900});
+      assert(await fit('#resultList .res-image img'));assert(await fit('#pdImgOpen img'));
+      const calls=await p.evaluate(()=>apiCalls.length);
+      await opener.click();await viewer.waitFor();
+      assert.equal(await p.locator('#productImageViewerImg').getAttribute('src'),photos[1]);
+      await viewer.getByRole('button',{name:'รูปก่อนหน้า',exact:true}).click();
+      assert.equal(await p.locator('#productImageViewerImg').getAttribute('src'),photos[0]);
+      await viewer.getByRole('button',{name:'ซูมเข้า',exact:true}).click();
+      assert.equal(await p.locator('#productImageViewerScale').innerText(),'125%');
+      await p.keyboard.press('Escape');await viewer.waitFor({state:'hidden'});
+      assert(await p.locator('#productDetailModal').isVisible());
+      assert.equal(await opener.evaluate(el=>el===document.activeElement),true);
+      assert.equal(await p.evaluate(()=>apiCalls.length),calls);
+    }
+    await p.evaluate(()=>{closeProductDetail();products[0].imageUrl='';products[0].imageUrls=[];openProductDetail('P1');});
+    assert.equal(await opener.isVisible(),false);
+    assert.equal(await p.locator('#pdImgStatus').innerText(),'ไม่มีรูป');
+    assert.deepEqual(p.errors,[]);await p.close();
+  });
   await check('POS safeguards: keep an edited row, reject reduced or deleted stock and recover after a notification',async()=>{
     const p=await pageFor('StockIssue.html');
     await p.evaluate(()=>{addToBasket('P1');window.firstInput=document.querySelector('#basketLines input');});
