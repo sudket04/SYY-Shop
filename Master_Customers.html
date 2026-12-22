@@ -176,10 +176,12 @@
   </div>
 </div>
 
-<?!= include_('ThaiAddressData'); ?>
+<?!= include_('AddressFields'); ?>
 <?!= include_('XLFilter'); ?>
 <?!= include_('UiSystem'); ?>
 <?!= include_('Shared'); ?>
+<?!= include_('Loading'); ?>
+<?!= include_('DataService'); ?>
 <script>
   var AUTH_TOKEN  = "<?= authToken ?>";
   var WEB_APP_URL = "<?= webAppUrl ?>";
@@ -203,7 +205,6 @@
     initDensity();
     renderHead();
     loadTable();
-    populateProvinceDropdown('f');
   });
 
   XLF.bindHeaderClicks('#theadMain', function(){ return cache; }, renderRows);
@@ -217,7 +218,7 @@
 
   function loadTable(){
     var revision=syyDataStarted();
-    document.getElementById('recordCount').innerText='กำลังโหลด';
+    document.getElementById('recordCount').innerText='';
     callApi(API.list, [], function(data){
       if(revision!==syyDataRevision()){syyDataFailed();renderRows();return;}
       syyDataLoaded();masterDataLoaded=true;
@@ -255,7 +256,7 @@
     renderHead();
     var q=document.getElementById('searchInput').value.toLowerCase().trim();
     var searched = !q ? cache.slice() : cache.filter(function(it){
-      return (it.id+it.Customer_Name+it.Customer_Type+it.Phone+it.Address).toLowerCase().indexOf(q)>-1;
+      return syyContactMatches(q,it,[it.Customer_Name,it.Customer_Type]);
     });
 
     var rows = XLF.apply(TABLE_KEY, searched, COLS);
@@ -323,91 +324,6 @@
   }
 
   /* ══ ที่อยู่แบบ Cascading Dropdown — จังหวัด → อำเภอ → ตำบล → รหัสไปรษณีย์ ══ */
-  function populateProvinceDropdown(prefix){
-    var sel=document.getElementById(prefix+'Province');
-    if(!sel) return;
-    if(typeof THAI_ADDRESS_DATA==='undefined' || !THAI_ADDRESS_DATA.length){
-      sel.innerHTML='<option value="">-- ไม่พบข้อมูลจังหวัด (โหลดไม่สำเร็จ) --</option>';
-      return;
-    }
-    var current=sel.value;
-    sel.innerHTML='<option value="">-- เลือกจังหวัด --</option>'+
-      THAI_ADDRESS_DATA.map(function(p){ return '<option value="'+esc(p[0])+'">'+esc(p[0])+'</option>'; }).join('');
-    if(current) sel.value=current;
-  }
-
-  function onProvinceChange(prefix){
-    var provinceName=document.getElementById(prefix+'Province').value;
-    var districtSel=document.getElementById(prefix+'District');
-    var subdistrictSel=document.getElementById(prefix+'Subdistrict');
-    var postalInput=document.getElementById(prefix+'PostalCode');
-
-    districtSel.innerHTML='<option value="">-- เลือกอำเภอ --</option>';
-    subdistrictSel.innerHTML='<option value="">-- เลือกอำเภอก่อน --</option>';
-    postalInput.value='';
-    districtSel.disabled=true;
-    subdistrictSel.disabled=true;
-
-    if(typeof THAI_ADDRESS_DATA==='undefined') return;
-    var province=THAI_ADDRESS_DATA.find(function(p){ return p[0]===provinceName; });
-    if(!province){ districtSel.innerHTML='<option value="">-- เลือกจังหวัดก่อน --</option>'; return; }
-
-    var amphures=province[1].slice().sort(function(a,b){ return a[0].localeCompare(b[0],'th'); });
-    districtSel.innerHTML='<option value="">-- เลือกอำเภอ --</option>'+
-      amphures.map(function(a){ return '<option value="'+esc(a[0])+'">'+esc(a[0])+'</option>'; }).join('');
-    districtSel.disabled=false;
-  }
-
-  function onDistrictChange(prefix){
-    var provinceName=document.getElementById(prefix+'Province').value;
-    var districtName=document.getElementById(prefix+'District').value;
-    var subdistrictSel=document.getElementById(prefix+'Subdistrict');
-    var postalInput=document.getElementById(prefix+'PostalCode');
-
-    subdistrictSel.innerHTML='<option value="">-- เลือกตำบล --</option>';
-    postalInput.value='';
-    subdistrictSel.disabled=true;
-
-    if(typeof THAI_ADDRESS_DATA==='undefined') return;
-    var province=THAI_ADDRESS_DATA.find(function(p){ return p[0]===provinceName; });
-    if(!province) return;
-    var amphure=province[1].find(function(a){ return a[0]===districtName; });
-    if(!amphure){ subdistrictSel.innerHTML='<option value="">-- เลือกอำเภอก่อน --</option>'; return; }
-
-    var tambons=amphure[1].slice().sort(function(a,b){ return a[0].localeCompare(b[0],'th'); });
-    subdistrictSel.innerHTML='<option value="">-- เลือกตำบล --</option>'+
-      tambons.map(function(t){ return '<option value="'+esc(t[0])+'" data-zip="'+t[1]+'">'+esc(t[0])+'</option>'; }).join('');
-    subdistrictSel.disabled=false;
-  }
-
-  function onSubdistrictChange(prefix){
-    var sel=document.getElementById(prefix+'Subdistrict');
-    var postalInput=document.getElementById(prefix+'PostalCode');
-    var opt=sel.options[sel.selectedIndex];
-    postalInput.value=(opt && opt.dataset.zip) ? opt.dataset.zip : '';
-  }
-
-  function setAddressDropdowns(prefix, provinceVal, districtVal, subdistrictVal, postalVal){
-    var provinceSel=document.getElementById(prefix+'Province');
-    provinceSel.value=provinceVal||'';
-    onProvinceChange(prefix);
-
-    if(districtVal){
-      var districtSel=document.getElementById(prefix+'District');
-      districtSel.value=districtVal;
-      onDistrictChange(prefix);
-
-      if(subdistrictVal){
-        var subdistrictSel=document.getElementById(prefix+'Subdistrict');
-        subdistrictSel.value=subdistrictVal;
-        onSubdistrictChange(prefix);
-      }
-    }
-    if(postalVal && !document.getElementById(prefix+'PostalCode').value){
-      document.getElementById(prefix+'PostalCode').value=postalVal;
-    }
-  }
-
   function formatPhoneInput(el){
     var digits=el.value.replace(/\D/g,'').slice(0,10);
     var formatted=digits;
@@ -437,6 +353,7 @@
   }
 
   function openAddModal(){
+    if(!syyPrepareAddress('f',openAddModal))return;
     editingId=null;masterEditVersion="";
     resetForm();
     document.getElementById('modalTitle').innerText='➕ เพิ่ม'+ENTITY;
@@ -446,6 +363,7 @@
   }
 
   function openEditModal(id){
+    if(!syyPrepareAddress('f',function(){openEditModal(id);}))return;
     var it=cache.find(function(x){return x.id===id;});
     if(!it){ toast('ไม่พบข้อมูล','err'); return; }
     editingId=id;masterEditVersion=it.updateTime||"";

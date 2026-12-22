@@ -21,6 +21,7 @@ function evaluateTemplate(file, values = {}) {
     ...(file==='Master_Tax_Invoice.html' ? {invoiceMathSource:invoiceMathSource ||= require('./services.cjs').setup().c.calcTaxInvoiceTotals_.toString()} : {}),
     ...(['StockIssue.html','Purchase_Orders.html'].includes(file) ? {stockQuantitySource:stockQuantitySource ||= require('./services.cjs').setup().c.addStockQuantity_.toString()} : {}),
     ...(file==='StockIssue.html' ? {stockCorrectionAmountSource:stockCorrectionAmountSource ||= require('./services.cjs').setup().c.stockCorrectionLineAmount_.toString()} : {}),
+    menuTickets:Object.fromEntries(['stockissue','products','orders','taxinvoice','quotation','brands','categories','vendors','customers','zones','cars','manageusers','profile'].map(page=>[page,'fixture-'+page])),
     ...values
   }, {filename: file, timeout: 1000});
 }

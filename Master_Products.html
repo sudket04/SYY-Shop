@@ -214,28 +214,28 @@
             <div class="form-group">
               <label>แบรนด์</label>
               <select id="inp_brandId" class="form-control">
-                <option value="">⏳ กำลังโหลด...</option>
+                <option value=""></option>
               </select>
             </div>
 
             <div class="form-group">
               <label>หมวดหมู่</label>
               <select id="inp_categoryId" class="form-control">
-                <option value="">⏳ กำลังโหลด...</option>
+                <option value=""></option>
               </select>
             </div>
 
             <div class="form-group">
               <label>ผู้จำหน่าย</label>
               <select id="inp_vendorId" class="form-control">
-                <option value="">⏳ กำลังโหลด...</option>
+                <option value=""></option>
               </select>
             </div>
 
             <div class="form-group">
               <label>โซนจัดเก็บ</label>
               <select id="inp_zoneId" class="form-control">
-                <option value="">⏳ กำลังโหลด...</option>
+                <option value=""></option>
               </select>
             </div>
 
@@ -244,7 +244,7 @@
               <div id="carMultiBox" class="multi-select-box" onclick="toggleCarDropdown(event)">
                 <button type="button" id="carPickerToggle" class="dd-action-link" aria-expanded="false" aria-controls="carDropdownList" onclick="toggleCarDropdown(event)">เลือกรุ่นรถที่ใช้</button>
                 <div id="carChips" class="chips-container">
-                  <span class="placeholder-text">⏳ กำลังโหลด...</span>
+                  <span class="placeholder-text"></span>
                 </div>
               </div>
               <div id="carDropdownList" class="multi-dropdown-list" role="group" aria-label="ตัวเลือกรุ่นรถ" onkeydown="onCarPickerKey(event)">
@@ -425,7 +425,7 @@
           <label class="btn btn-ghost"><input type="checkbox" id="filterNoBarcode" onchange="applyProductPresence()">ไม่มีบาร์โค้ด</label>
           <label class="btn btn-ghost"><input type="checkbox" id="filterNoImage" onchange="applyProductPresence()">ไม่มีรูป</label>
         </div>
-        <span class="count" id="recordCount">กำลังโหลด...</span>
+        <span class="count" id="recordCount"></span>
         <div class="column-picker">
           <button type="button" class="btn btn-ghost" id="btnColumns" aria-haspopup="dialog" aria-expanded="false" onclick="toggleColumnPicker(event)">คอลัมน์</button>
           <div class="column-picker-panel" id="columnPickerPanel" role="dialog" aria-label="เลือกคอลัมน์ที่แสดง">
@@ -452,7 +452,7 @@
         <colgroup id="productColgroup"></colgroup>
         <thead id="productThead"></thead>
         <tbody id="productBody">
-          <tr class="empty-row"><td>กำลังโหลดข้อมูล...</td></tr>
+          <tr class="empty-row"><td></td></tr>
         </tbody>
       </table>
     </div>
@@ -472,6 +472,8 @@
 <?!= include_('XLFilter'); ?>
 <?!= include_('UiSystem'); ?>
 <?!= include_('Shared'); ?>
+<?!= include_('Loading'); ?>
+<?!= include_('DataService'); ?>
 <script>
   var AUTH_TOKEN  = "<?= authToken ?>";
   var WEB_APP_URL = "<?= webAppUrl ?>";
@@ -867,7 +869,7 @@
       productsCache=rows;indexProducts();productPreview=true;filterAndRenderTable();
       syyRecordViewTiming('productPreview',started,performance.now(),productsCache.length);
     });
-    tbody.setAttribute('aria-busy','true');document.getElementById('btnPrevPage').disabled=true;document.getElementById('btnNextPage').disabled=true;updateProductRecordCounts('กำลังโหลด');
+    tbody.setAttribute('aria-busy','true');document.getElementById('btnPrevPage').disabled=true;document.getElementById('btnNextPage').disabled=true;updateProductRecordCounts('');
     callApi('getAllProducts',[{compact:true,includeImageStatus:true}],function(rows){
       finishLoading();
       if(sequence!==productLoadSequence)return;
@@ -987,7 +989,7 @@
     }
 
     var total = filteredProducts.length;
-    updateProductRecordCounts(productPreview?'กำลังโหลดทั้งหมด · พบแล้ว '+total+' รายการ':'📋 ทั้งหมด '+total+' รายการ');
+    updateProductRecordCounts(productPreview?'ตัวอย่าง '+total+' รายการ':'📋 ทั้งหมด '+total+' รายการ');
 
     var tbody = document.getElementById('productBody');
 
@@ -1588,7 +1590,15 @@
     productImageQueue=pending.reverse();
     runProductImagePreloads();
   }
+  var productImagePaused=false;
+  window.addEventListener('message',function(event){
+    if(!syyTrustedParentMessage(event))return;
+    if(event.data.action==='PAGE_HIDDEN')productImagePaused=true;
+    if(event.data.action==='PAGE_ACTIVATED'){productImagePaused=false;runProductImagePreloads();}
+  });
+  document.addEventListener('visibilitychange',runProductImagePreloads);
   function runProductImagePreloads(){
+    if(productImagePaused||document.hidden)return;
     if(productImageWarmStamp!==productImageStamp()){productImageQueue=[];return;}
     while(activeImagePreloads<4&&productImageQueue.length){
       loadImage(productImageQueue.pop());
@@ -1651,7 +1661,7 @@
       var draft=syyDrafts.product;try{var baseline=draft&&JSON.parse(draft.baseline);if(baseline&&baseline.editingDocId===id){Object.assign(baseline,{images:productImageUrls,base64:productImageDraftBase64,primary:productPrimaryImageIndex,imageDirty:false,imageUpdateTime:productImageUpdateTime});draft.baseline=JSON.stringify(baseline);}}catch(e){}syyDraftFlush();
     }
     if(cachedProductImages(item)){if(!productImagesReady)apply(item);return;}
-    productImagesReady=false;productImageDraftDirty=false;document.getElementById('productImageSlots').innerHTML=skeletonBlock('images',3,'กำลังโหลดรูปสินค้า');document.getElementById('imageHint').textContent='กำลังโหลดรูป · แก้ข้อมูลสินค้าได้ รูปเดิมจะคงอยู่จนกว่าจะเปลี่ยนและกดบันทึก';
+    productImagesReady=false;productImageDraftDirty=false;document.getElementById('productImageSlots').innerHTML=skeletonBlock('images',3,'กำลังโหลดรูปสินค้า');document.getElementById('imageHint').textContent='แก้ข้อมูลสินค้าได้ รูปเดิมจะคงอยู่จนกว่าจะเปลี่ยนและกดบันทึก';
     ensureProductImages(id,apply,function(error){if(editingDocId!==id||intent!==productModalIntent||!document.getElementById('productModal').classList.contains('active'))return;document.getElementById('productImageSlots').innerHTML='<p role="status">'+esc(syyErrorMessage(error))+' <button type="button" class="btn btn-ghost" onclick="loadEditProductImages(\''+escJs(id)+'\','+intent+')">ลองโหลดรูปอีกครั้ง</button></p>';document.getElementById('imageHint').textContent='ข้อมูลรูปยังไม่พร้อม · รูปเดิมจะไม่ถูกลบเมื่อบันทึกข้อมูลสินค้า';});
   }
   function loadViewProductImages(id,intent){

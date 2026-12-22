@@ -46,6 +46,7 @@ var SYYFrameBridge=(function(){
   }
   function announce(){
     var state=meta('syy-session-state'),action=state==='expired'?'SESSION_EXPIRED':state==='unavailable'?'PAGE_UNAVAILABLE':'PAGE_READY';
+    if(state==='ticket'){post({action:'PAGE_UNAVAILABLE',code:'TICKET_UNAVAILABLE'});return;}
     post({action:action});
   }
   window.addEventListener('message',function(event){

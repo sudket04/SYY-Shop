@@ -380,7 +380,7 @@
       <div style="display:flex; align-items:center; gap:8px; font-size:13px; color:#56677d;">
         <label for="pageYearSelect" style="font-weight:600; white-space:nowrap;">📅 แสดงข้อมูลปี:</label>
         <select id="pageYearSelect" class="form-control" style="width:auto; min-width:140px;" onchange="onPageYearChange()"></select>
-        <span id="pageYearLoadingBadge" style="display:none; color:#005088;">⏳ กำลังโหลด...</span>
+        <span id="pageYearLoadingBadge" style="display:none; color:#005088;"></span>
       </div>
     </div>
 
@@ -388,7 +388,7 @@
     <div class="tab-panel active" id="panelList">
       <div class="card">
         <div class="toolbar">
-          <span class="count" id="recordCount">กำลังโหลด...</span>
+          <span class="count" id="recordCount"></span>
         </div>
         <div class="xlf-filter-summary" id="xlfSummary">
           <span id="xlfSummaryText"></span>
@@ -403,7 +403,7 @@
             </colgroup>
             <thead id="taxThead"></thead>
             <tbody id="taxBody">
-              <tr class="empty-row"><td colspan="9">⏳ กำลังโหลดข้อมูล...</td></tr>
+              <tr class="empty-row"><td colspan="9"></td></tr>
             </tbody>
           </table>
         </div>
@@ -439,10 +439,13 @@
     </div>
   </div>
 
-<?!= include_('ThaiAddressData'); ?>
+<?!= include_('AddressFields'); ?>
 <?!= include_('XLFilter'); ?>
 <?!= include_('UiSystem'); ?>
 <?!= include_('Shared'); ?>
+<?!= include_('Loading'); ?>
+<?!= include_('DataService'); ?>
+<?!= include_('TableManager'); ?>
 <script>
   var AUTH_TOKEN  = "<?= authToken ?>";
   var WEB_APP_URL = "<?= webAppUrl ?>";
@@ -506,100 +509,13 @@ var itemRowSeq     = 0;
 var invoicePdfBusy=false;
 var currentPrintInvoice = null;   // ใบที่กำลังเปิดดู/พิมพ์อยู่ (ใช้ตอนดาวน์โหลดไฟล์)
 
-syyOnReady(function(){ loadAll(); populateProvinceDropdown('qc'); });
+syyOnReady(function(){ loadAll(); });
 
 /* ══════════════════════════════════════════════════════════════
    ★ ที่อยู่แบบ Cascading Dropdown — จังหวัด → อำเภอ → ตำบล → รหัสไปรษณีย์
    ใช้เฉพาะใน Quick-Add Customer modal (prefix 'qc') — ฟอร์มใบกำกับภาษีหลัก
    ยังใช้ช่องที่อยู่แบบข้อความรวม (buyer address) เพราะเป็น snapshot เอกสาร ไม่ใช่ master data
    ══════════════════════════════════════════════════════════════ */
-function populateProvinceDropdown(prefix) {
-  var sel = document.getElementById(prefix + 'Province');
-  if (!sel) return;
-  if (typeof THAI_ADDRESS_DATA === 'undefined' || !THAI_ADDRESS_DATA.length) {
-    sel.innerHTML = '<option value="">-- ไม่พบข้อมูลจังหวัด (โหลดไม่สำเร็จ) --</option>';
-    return;
-  }
-  var current = sel.value;
-  sel.innerHTML = '<option value="">-- เลือกจังหวัด --</option>' +
-    THAI_ADDRESS_DATA.map(function(p) { return '<option value="' + esc(p[0]) + '">' + esc(p[0]) + '</option>'; }).join('');
-  if (current) sel.value = current;
-}
-
-function onProvinceChange(prefix) {
-  var provinceName = document.getElementById(prefix + 'Province').value;
-  var districtSel   = document.getElementById(prefix + 'District');
-  var subdistrictSel = document.getElementById(prefix + 'Subdistrict');
-  var postalInput    = document.getElementById(prefix + 'PostalCode');
-
-  districtSel.innerHTML = '<option value="">-- เลือกอำเภอ --</option>';
-  subdistrictSel.innerHTML = '<option value="">-- เลือกอำเภอก่อน --</option>';
-  postalInput.value = '';
-  districtSel.disabled = true;
-  subdistrictSel.disabled = true;
-
-  if (typeof THAI_ADDRESS_DATA === 'undefined') return;
-
-  var province = THAI_ADDRESS_DATA.find(function(p) { return p[0] === provinceName; });
-  if (!province) { districtSel.innerHTML = '<option value="">-- เลือกจังหวัดก่อน --</option>'; return; }
-
-  var amphures = province[1].slice().sort(function(a, b) { return a[0].localeCompare(b[0], 'th'); });
-  districtSel.innerHTML = '<option value="">-- เลือกอำเภอ --</option>' +
-    amphures.map(function(a) { return '<option value="' + esc(a[0]) + '">' + esc(a[0]) + '</option>'; }).join('');
-  districtSel.disabled = false;
-}
-
-function onDistrictChange(prefix) {
-  var provinceName = document.getElementById(prefix + 'Province').value;
-  var districtName  = document.getElementById(prefix + 'District').value;
-  var subdistrictSel = document.getElementById(prefix + 'Subdistrict');
-  var postalInput     = document.getElementById(prefix + 'PostalCode');
-
-  subdistrictSel.innerHTML = '<option value="">-- เลือกตำบล --</option>';
-  postalInput.value = '';
-  subdistrictSel.disabled = true;
-
-  if (typeof THAI_ADDRESS_DATA === 'undefined') return;
-
-  var province = THAI_ADDRESS_DATA.find(function(p) { return p[0] === provinceName; });
-  if (!province) return;
-  var amphure = province[1].find(function(a) { return a[0] === districtName; });
-  if (!amphure) { subdistrictSel.innerHTML = '<option value="">-- เลือกอำเภอก่อน --</option>'; return; }
-
-  var tambons = amphure[1].slice().sort(function(a, b) { return a[0].localeCompare(b[0], 'th'); });
-  subdistrictSel.innerHTML = '<option value="">-- เลือกตำบล --</option>' +
-    tambons.map(function(t) { return '<option value="' + esc(t[0]) + '" data-zip="' + t[1] + '">' + esc(t[0]) + '</option>'; }).join('');
-  subdistrictSel.disabled = false;
-}
-
-function onSubdistrictChange(prefix) {
-  var sel = document.getElementById(prefix + 'Subdistrict');
-  var postalInput = document.getElementById(prefix + 'PostalCode');
-  var opt = sel.options[sel.selectedIndex];
-  postalInput.value = (opt && opt.dataset.zip) ? opt.dataset.zip : '';
-}
-
-function setAddressDropdowns(prefix, provinceVal, districtVal, subdistrictVal, postalVal) {
-  var provinceSel = document.getElementById(prefix + 'Province');
-  provinceSel.value = provinceVal || '';
-  onProvinceChange(prefix);
-
-  if (districtVal) {
-    var districtSel = document.getElementById(prefix + 'District');
-    districtSel.value = districtVal;
-    onDistrictChange(prefix);
-
-    if (subdistrictVal) {
-      var subdistrictSel = document.getElementById(prefix + 'Subdistrict');
-      subdistrictSel.value = subdistrictVal;
-      onSubdistrictChange(prefix);
-    }
-  }
-  if (postalVal && !document.getElementById(prefix + 'PostalCode').value) {
-    document.getElementById(prefix + 'PostalCode').value = postalVal;
-  }
-}
-
 function fmtMoney(n) { return '\u0e3f ' + (parseFloat(n) || 0).toLocaleString('th-TH', {minimumFractionDigits:2, maximumFractionDigits:2}); }
 function fmtMoneyPlain(n) { return (parseFloat(n) || 0).toLocaleString('th-TH', {minimumFractionDigits:2, maximumFractionDigits:2}); }
 function formatTaxIdInput(el) { el.value = el.value.replace(/\D/g, '').slice(0, 13); }
@@ -643,7 +559,7 @@ function loadAll(yearParam, onDone, onError, forceFull) {
   if(documentPager)documentPager.beginRefresh();
   var tbody = document.getElementById('taxBody');
   if(!taxInvoiceBootstrapped){renderTaxHeader();syyTableCards(tbody);}
-  document.getElementById('recordCount').innerText = 'กำลังโหลด';
+  document.getElementById('recordCount').innerText='';
   document.getElementById('pageYearLoadingBadge').style.display = 'inline';
 
   var apiName = taxInvoiceBootstrapped && !forceFull ? 'getTaxInvoiceListData' : 'getTaxInvoicePageData';
@@ -794,6 +710,7 @@ function updateInvoiceNoPreview() {
 /* ═══ Quick-Add Customer — เพิ่มลูกค้าใหม่จากในฟอร์มใบกำกับภาษี ไม่ต้องออกไปหน้า Master_Customers ═══ */
 function openQuickAddCustomer() {
   if (USER_ROLE !== 'staff' && USER_ROLE !== 'admin') { toast('สิทธิ์ของคุณไม่เพียงพอสำหรับเพิ่มลูกค้า', 'err'); return; }
+  if(!syyPrepareAddress('qc',openQuickAddCustomer))return;
   ['qcName','qcPhone','qcTaxId','qcAddressNo','qcAddressMoo','qcAddressRoad'].forEach(function(id) {
     document.getElementById(id).value = '';
   });

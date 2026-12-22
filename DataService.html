@@ -1,0 +1,438 @@
+<script>
+/* One pool per same-origin authenticated shell. Cross-origin wrappers are
+   traversed without relaxing postMessage validation; isolated pages stay local. */
+var syyReadPool={queue:[],active:0,pending:new Map(),owner:window};
+function syyReadCoordinator(){
+  var current=window,pool=null;
+  for(var depth=0;depth<8;depth++){
+    try{if(current!==window&&current.AUTH_TOKEN===AUTH_TOKEN&&current.syyReadPool)pool=current.syyReadPool;}catch(ignored){}
+    try{if(!current.parent||current.parent===current)break;current=current.parent;}catch(ignored){break;}
+  }
+  if(pool)return pool;
+  if(!syyReadPool)syyReadPool={queue:[],active:0,pending:new Map(),owner:window};
+  return syyReadPool;
+}
+function syyDrainReads(pool){
+  var clock=pool.owner||window;
+  clock.clearTimeout(pool.recoveryTimer);
+  while(pool.active<3&&pool.queue.length){
+    var index=pool.queue.findIndex(function(item){return !item.background;});
+    var task=pool.queue.splice(index<0?0:index,1)[0];task();
+  }
+  if(pool.active<3){pool.recoveryUsed=false;return;}
+  if(pool.active!==3||pool.recoveryUsed)return;
+  var next=pool.queue.findIndex(function(item){return !item.background&&item.recovery;});
+  if(next<0)return;
+  var latest=0;
+  pool.pending.forEach(function(entry){if(entry.started)latest=Math.max(latest,entry.startedAt);});
+  var remaining=10000-(clock.Date.now()-latest);
+  if(remaining>0){pool.recoveryTimer=clock.setTimeout(function(){syyDrainReads(pool);},remaining);return;}
+  pool.recoveryUsed=true;
+  if(pool.queue.splice(next,1)[0]()===false){pool.recoveryUsed=false;syyDrainReads(pool);}
+}
+// A fresh read after a write/invalidation must never join an older transport.
+// Advancing the fence does not dispatch requests or release physical slots.
+function syyFenceReadPool(){var pool=syyReadCoordinator();pool.generation=(pool.generation||0)+1;pool.catalog=null;}
+// A browser timeout does not cancel GAS. Keep its physical slot and coalesce
+// retries until the actual reply, including reads from another same-origin page.
+function syyReadTransportStats(pool,operation){
+  var stats=pool.transports||(pool.transports=new Map());
+  if(!stats.has(operation)){
+    if(stats.size>=100)stats.delete(stats.keys().next().value);
+    stats.set(operation,{started:0,settled:0,errors:0,joined:0});
+  }
+  return stats.get(operation);
+}
+function syyScheduleRead(key,dispatch,listener,background,recovery,operation){
+  var pool=syyReadCoordinator(),existing=pool.pending.get(key);
+  var stats=syyReadTransportStats(pool,operation);
+  if(existing){stats.joined++;existing.listeners.push(listener);if(existing.started)listener.started(existing.traceId);if(!background)existing.task.background=false;syyDrainReads(pool);return;}
+  var entry={listeners:[listener]};pool.pending.set(key,entry);
+  entry.task=function(){
+    entry.listeners=entry.listeners.filter(function(item){return item.valid();});
+    if(!entry.listeners.length){pool.pending.delete(key);return false;}
+    // Release abandoned bookkeeping after the GAS execution ceiling. Never
+    // restart the operation here and never apply this watchdog to writes.
+    // The shell owns the timer so replacing a child frame cannot orphan slots.
+    var clock=pool.owner||window;
+    pool.active++;stats.started++;entry.started=true;entry.startedAt=clock.Date.now();
+    entry.traceId=typeof crypto!=='undefined'&&typeof crypto.randomUUID==='function'?crypto.randomUUID():entry.startedAt.toString(36)+'-'+Math.random().toString(36).slice(2);
+    entry.listeners.forEach(function(item){item.started(entry.traceId);});var finished=false;
+    var watchdog=clock.setTimeout(function(){finish(false,{timeout:true,code:'READ_TIMEOUT',message:'การเชื่อมต่อไม่ตอบกลับ กรุณาเปิดหน้าใหม่'});},370000);
+    function finish(ok,value){
+      if(finished)return;finished=true;clock.clearTimeout(watchdog);pool.pending.delete(key);pool.active--;if(pool.active<3)pool.recoveryUsed=false;
+      stats.settled++;if(!ok||value&&value.success===false&&!value.fullRefresh)stats.errors++;
+      try{entry.listeners.forEach(function(item,i){try{item.reply(ok,ok&&value!==undefined&&i<entry.listeners.length-1?JSON.parse(JSON.stringify(value)):value);}catch(error){setTimeout(function(){throw error;},0);}});}finally{syyDrainReads(pool);}
+    }
+    try{dispatch(function(value){finish(true,value);},function(error){finish(false,error);},entry.traceId);}catch(error){finish(false,error);}
+  };
+  entry.task.background=!!background;entry.task.recovery=!!recovery;pool.queue.push(entry.task);syyDrainReads(pool);
+}
+function syyCanRecoverRead(name,args){
+  if(['getBrands','getCategories','getProductById','getProductImageBatch'].includes(name))return true;
+  var options=args&&args[0];
+  return (name==='getProductCatalogPage'||name==='getAllProducts'&&options&&options.paged===true)&&
+    options&&options.cursorMode===true&&Number(options.pageSize||50)<=100&&!options.includeMasters&&
+    !options.search&&(!options.filters||!Object.keys(options.filters).length)&&(!options.sortCol||options.sortCol==='productCode');
+}
+function syyReportReadState(ok,error,background){
+  if(background||typeof SYYFrameBridge==='undefined')return;
+  if(ok)SYYFrameBridge.dataReady();else SYYFrameBridge.dataError(error&&error.code||'READ_FAILED');
+}
+function syyCallApiRaw(fnName,args,onSuccess,onFailure,clientCache,requestOptions){
+  requestOptions=requestOptions||{};
+  var token=typeof AUTH_TOKEN!=='undefined'?AUTH_TOKEN:'';
+  const foreground=!requestOptions.background;
+  if(foreground){syyUxBusy++;syyUxStatus();}
+  var done=false,timer=null,retryTimer=null,createdAt=Date.now(),rpcDispatched=false,queueAt=createdAt,queueMs=0,dispatchAt=createdAt,transportMs=0,attempt=0,isRead=/^(get|fetch)/.test(fnName)||fnName==='authGetMyProfile';
+  var phase='queue',traceId='';
+  function timing(){
+    var now=Date.now();
+    return {queueMs:queueMs+(phase==='queue'?now-queueAt:0),transportMs:transportMs+(phase==='transport'?now-dispatchAt:0),traceId:traceId};
+  }
+  function settled(failed){
+    if(done)return false;
+    done=true;
+    clearTimeout(timer);
+    clearTimeout(retryTimer);
+    if(foreground){
+      syyUxBusy=Math.max(0,syyUxBusy-1);
+      syyUxFailed=!!failed;
+      if(!failed&&isRead)syyUxLoaded=Date.now();
+      syyUxStatus();
+    }
+    return true;
+  }
+  function fail(error){if(!settled(true))return;error=error||{};var input=args&&args[0];if(syyWriteButtons[fnName]&&!(fnName==='saveProduct'&&input&&input.docId)&&!(fnName==='savePurchaseOrder'&&input&&input.requestId))syyUnknownWrites[fnName]=true;try{if(onFailure)onFailure({message:syyErrorMessage(error),auth:!!error.auth,code:error.code||'READ_FAILED',dispatched:rpcDispatched,retryable:error.retryable===true,retryAfterMs:Number(error.retryAfterMs)||0,restartPage:error.restartPage===true,timeout:error.timeout===true,timing:isRead?timing():undefined});else swyError('ดำเนินการไม่สำเร็จ',esc(syyErrorMessage(error)));}finally{syyLockUnknownWrite(fnName);syyDraftFlush();}}
+  function valid(){
+    if(done)return false;
+    if(typeof requestOptions.mayRun==='function'&&!requestOptions.mayRun()){fail({code:'READ_SUPERSEDED',message:'คำขอนี้ถูกแทนที่ด้วยข้อมูลล่าสุดแล้ว'});return false;}
+    return true;
+  }
+  function expired(){if(!settled(true))return;syyShowSessionExpired();syyPostParent({action:'SESSION_EXPIRED'});document.querySelectorAll('iframe[data-channel]').forEach(function(frame){if(frame.src)syyPostFrame(frame,{action:'SESSION_EXPIRED'});});if(onFailure)onFailure({message:'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่',auth:true});}
+  if(!token){expired();return;}
+  if(isRead)timer=setTimeout(function(){
+    var waiting=phase==='queue';
+    fail({timeout:true,code:waiting?'READ_QUEUE_TIMEOUT':'READ_TIMEOUT',message:waiting?'คำขอยังรอคิว กรุณาลองอีกครั้ง':'เซิร์ฟเวอร์ยังไม่ส่งข้อมูล กรุณาลองอีกครั้ง'});
+  },45000);
+  function reply(ok,res){
+    if(done)return;
+    if(!ok){fail(res);return;}
+    if(res&&res.__authError){expired();return;}
+    if(isRead&&res&&res.success===false&&!(fnName==='getDashboardDelta'&&res.fullRefresh===true)){
+      // Retry one completed transient response only; nested cache waits may
+      // follow earlier reads, which reuse their caches. Never retry an unknown
+      // network outcome or restart a still-running producer/full scan.
+      var delay=Math.max(500,Math.min(3000,Number(res.retryAfterMs)||1000))+Math.floor(Math.random()*250);
+      if(!attempt&&res.retryable===true&&['CACHE_BUILDING','READ_BUSY','AUTH_UNAVAILABLE'].indexOf(res.code)>=0&&!(clientCache&&clientCache.refresh)&&Date.now()-createdAt+delay<40000){attempt++;retryTimer=setTimeout(execute,delay);return;}
+      fail(res);return;
+    }
+    settled(res&&res.success===false);if(onSuccess)onSuccess(res,isRead?timing():undefined);
+  }
+  function execute(){
+    if(!valid())return;
+    queueAt=Date.now();phase='queue';
+    function started(id){traceId=id;rpcDispatched=true;dispatchAt=Date.now();queueMs+=dispatchAt-queueAt;phase='transport';}
+    function dispatch(ok,failed,id){rpcDispatched=true;var metadata=id?Object.assign({},clientCache,{traceId:id}):clientCache;google.script.run.withSuccessHandler(ok).withFailureHandler(failed).apiGateway(token,fnName,args||[],navigator.userAgent,metadata);}
+    if(isRead){var key=JSON.stringify([token,fnName,args||[],clientCache||null,syyReadCoordinator().generation||0,requestOptions.readVersion||0]);syyScheduleRead(key,dispatch,{valid:valid,reply:function(ok,result){transportMs+=Date.now()-dispatchAt;phase='response';reply(ok,result);},started:started},requestOptions.background,syyCanRecoverRead(fnName,args)&&!(clientCache&&clientCache.refresh),fnName);}
+    else try{dispatch(function(res){reply(true,res);},function(error){reply(false,error);});}catch(error){if(done)throw error;fail(error);}
+  }
+  execute();
+}
+
+// Bounded business-data cache. Returned objects are copies so table/draft edits
+// cannot mutate the stored snapshot. Credentials, users and backup APIs bypass it.
+var syyCacheScopes=['Master_Products','Product_Images','Master_Brands','Master_Categories','Master_Vendors','Master_Zones','Master_Cars','Master_Customers','Stock_Movements','Purchase_Orders','Quotations','Master_Tax_Invoice'];
+var syyReadCache=new Map(),syyCacheEpochs={},syyReadRevalidate=false,syyCacheIdentity='',syyCacheUsedScopes=new Set(),syyLastReadAt=0;
+var syyCacheStats={hits:0,misses:0,revalidations:0,notModified:0,invalidations:0,authoritative:0,manual:0,byApi:{},views:{}};
+// Bounded local diagnostics only: names, counts and timings, never business rows
+// or credentials. No telemetry request, Firestore write or polling is added.
+function syyRecordViewTiming(name,started,renderStarted,rows){
+ var end=performance.now(),samples=(syyCacheStats.views[name]?.samples||[]).concat([{waitMs:Math.round(renderStarted-started),renderMs:Math.round(end-renderStarted),totalMs:Math.round(end-started),rows:rows,source:syyLastReadSource}]).slice(-20);
+ var sorted=samples.map(function(x){return x.totalMs;}).sort(function(a,b){return a-b;});
+ syyCacheStats.views[name]={samples:samples,last:samples[samples.length-1],p50Ms:sorted[Math.ceil(sorted.length*.5)-1],p95Ms:sorted[Math.ceil(sorted.length*.95)-1]};
+}
+var syyReadLatest=new Map(),syyDirtyReadScopes=new Set(),syyReadSequence=0,syyLastCheckedAt=0,syyLastReadSource='',syyReadDirty=false;
+// Persistent cache is an optional acceleration only. Its contents never grant
+// access: every restored response is conditionally validated by apiGateway.
+// Persist only allowlisted references, bounded product pages and the compact catalog.
+// Session/permission fingerprints isolate commercial values; never persist
+// credentials, contacts, documents or transaction lists.
+var syyDiskCache=(function(){
+ var opening=null,scopePromise=null,scopeIdentity='',scopeRun=0,activeScope='',channel=null,lookups=new Map(),enabled=false;
+ try{enabled=typeof indexedDB!=='undefined'&&typeof crypto!=='undefined'&&!!crypto.subtle&&typeof TextEncoder!=='undefined'&&window.SYY_HYBRID_CACHE!==false;}catch(e){}
+ var stats={hits:0,misses:0,errors:0,writes:0,evictions:0,bytes:0,entries:0};
+ function eligible(key,raw){
+   if(key==='getAllProducts[{"compact":true}]'||key==='getAllProducts[{"compact":true,"includeImageStatus":true}]'){
+     if(raw===undefined)return true;
+     try{var c=JSON.parse(raw),fields=['productCode','productName','partType','partNumber','barcode','barcodeGenerated','brandId','brandName','categoryId','categoryName','vendorId','vendorName','zoneId','zoneName','carIds','carModel','costPrice','sellingPrice','currentStock','minStock','status'];
+       if(key.includes('includeImageStatus'))fields.push('hasImage');
+       return raw.length<=4000000&&c.catalogFormat===1&&Array.isArray(c.fields)&&JSON.stringify(c.fields)===JSON.stringify(fields)&&Object.keys(c).every(function(k){return ['catalogFormat','fields','rows'].includes(k);})&&Array.isArray(c.rows)&&c.rows.length<=10000&&c.rows.every(function(row){return Array.isArray(row)&&row.length===fields.length&&row.every(function(value,i){return i===5?typeof value==='boolean':i===21?value===null||typeof value==='boolean':i===14?Array.isArray(value)&&value.length<=100&&value.every(function(x){return typeof x==='string'&&x.length<=1000;}):i>=16&&i<=19?Number.isFinite(value):typeof value==='string'&&value.length<=12000;});});
+     }catch(e){return false;}
+   }
+   var fields=key==='getBrands[]'||key==='getCategories[]'?['id','Name','name','updateTime']:null;
+   function refs(rows){return Array.isArray(rows)&&rows.length<=10000&&rows.every(function(row){return row&&typeof row.id==='string'&&Object.keys(row).every(function(k){return ['id','Name','name','updateTime'].includes(k)&&typeof row[k]==='string'&&row[k].length<=4000;});});}
+   if(fields){if(raw===undefined)return true;try{return raw.length<=250000&&refs(JSON.parse(raw));}catch(e){return false;}}
+   try{
+     var match=/^(getAllProducts|getProductCatalogPage)(\[.*\])$/.exec(key);if(!match)return false;
+     var args=JSON.parse(match[2]),o=args[0];
+     if(args.length!==1||!o||typeof o!=='object'||o.cursorMode!==true||match[1]==='getAllProducts'&&o.paged!==true||o.search||Object.keys(o.filters||{}).length||o.sortCol&&o.sortCol!=='productCode')return false;
+     if(Object.keys(o).some(function(k){return !['cursorMode','paged','includeMasters','search','filters','sortCol','sortAsc','page','pageSize','cursor','includeImages'].includes(k);}))return false;
+     if(raw===undefined)return true;
+     var page=JSON.parse(raw),allowed=['catalogPage','cursorMode','products','page','pageSize','total','unfilteredTotal','readTime','hasMore','snapshotRebased','nextCursor','cacheExpiresAt','masters'];
+     if(raw.length>1000000||!page||page.catalogPage!==true||page.cursorMode!==true||!Array.isArray(page.products)||page.products.length>200||Object.keys(page).some(function(k){return !allowed.includes(k);}))return false;
+     var strings=['id','productCode','productName','partType','partNumber','barcode','brandId','brandName','categoryId','categoryName','vendorId','vendorName','zoneId','zoneName','carModel','status','imageUrl','imageUpdateTime'];
+     var numbers=['costPrice','sellingPrice','currentStock','minStock','primaryImageIndex'];
+     if(!page.products.every(function(row){return row&&typeof row.productCode==='string'&&Object.keys(row).every(function(k){var value=row[k];if(k==='hasImage')return value===null||typeof value==='boolean';return strings.includes(k)?typeof value==='string'&&value.length<=12000:numbers.includes(k)?Number.isFinite(value):['barcodeGenerated','imageDataLoaded'].includes(k)?typeof value==='boolean':['carIds','imageUrls'].includes(k)&&Array.isArray(value)&&value.length<=100&&value.every(function(x){return typeof x==='string'&&x.length<=12000;});});}))return false;
+     // Vendor dropdown labels contain phone numbers. Keep these bootstraps in
+     // memory only; Viewer/ordinary pages without contact dropdowns can persist.
+     if(page.masters&&((page.masters.vendors||[]).length||!Object.keys(page.masters).every(function(k){return ['brands','categories','vendors','zones','cars'].includes(k)&&refs(page.masters[k]);})))return false;
+     return ['page','pageSize'].every(function(k){return Number.isInteger(page[k])&&page[k]>0;})&&page.pageSize<=200&&typeof page.nextCursor==='string'&&page.nextCursor.length<=4096&&typeof page.hasMore==='boolean'&&typeof page.readTime==='string';
+   }catch(e){return false;}
+ }
+ function open(){
+   if(!enabled)return Promise.resolve(null);if(opening)return opening;
+   opening=new Promise(function(resolve){var done=false,request,timer=setTimeout(function(){stats.errors++;finish(null);},1200);
+     function finish(db){if(done){if(db)db.close();return;}done=true;clearTimeout(timer);resolve(db);}
+     try{request=indexedDB.open('syy-hybrid-cache',1);request.onupgradeneeded=function(){var db=request.result;if(!db.objectStoreNames.contains('records'))db.createObjectStore('records',{keyPath:'id'});if(!db.objectStoreNames.contains('meta'))db.createObjectStore('meta',{keyPath:'id'});};request.onsuccess=function(){var db=request.result;db.onclose=function(){opening=null;};db.onversionchange=function(){db.close();opening=null;};finish(db);};request.onerror=request.onblocked=function(){stats.errors++;finish(null);};}catch(e){stats.errors++;finish(null);}
+   });return opening;
+ }
+ function scope(){
+   if(!enabled||!syyEnsureCacheIdentity())return Promise.resolve('');
+   var identity=syyCacheIdentity;if(scopePromise&&identity===scopeIdentity)return scopePromise;scopeIdentity=identity;var run=++scopeRun;
+   scopePromise=crypto.subtle.digest('SHA-256',new TextEncoder().encode('syy-cache-v1:'+identity+':'+(typeof WEB_APP_URL==='string'?WEB_APP_URL:location.origin+location.pathname))).then(function(bytes){
+     if(identity!==syyCacheIdentity||run!==scopeRun)return '';var value=Array.from(new Uint8Array(bytes)).map(function(x){return x.toString(16).padStart(2,'0');}).join('');
+     if(activeScope&&activeScope!==value)purge(activeScope);activeScope=value;
+     if(channel)channel.close();channel=null;
+     if(typeof BroadcastChannel!=='undefined')try{channel=new BroadcastChannel('syy-cache:'+value);channel.onmessage=function(e){var d=e.data;if(d&&d.type==='invalidate'&&Array.isArray(d.scopes)&&d.scopes.length<=12&&d.scopes.every(function(s){return syyCacheScopes.includes(s);})){syyInvalidateReadScopes(d.scopes,false);}if(d&&d.type==='logout'){syyClearReadCache();}};}catch(e){}
+     return value;
+   }).catch(function(){stats.errors++;return '';});return scopePromise;
+ }
+ function transact(mode,worker){return open().then(function(db){if(!db)return null;return new Promise(function(resolve){var tx,done=false,result=null,timer=setTimeout(function(){try{if(tx)tx.abort();}catch(e){}finish(null);},1200);
+   function finish(value){if(done)return;done=true;clearTimeout(timer);resolve(value);}
+   try{tx=db.transaction(['records','meta'],mode);tx.oncomplete=function(){finish(result);};tx.onerror=tx.onabort=function(){stats.errors++;finish(null);};worker(tx,function(value){result=value;});}catch(e){stats.errors++;finish(null);}
+ });});}
+ function protect(tx,fn){return function(){try{return fn.apply(this,arguments);}catch(e){stats.errors++;try{tx.abort();}catch(ignored){}}};}
+ function dependencies(key){var match=/^(\w+)(\[.*\])$/.exec(key),policy=match&&syyReadPolicy(match[1],JSON.parse(match[2]));return policy?policy.scopes:[];}
+ function revisions(tx,owner,scopes,done){var pending=scopes.length+1,values={};[owner].concat(scopes.map(function(s){return owner+':'+s;})).forEach(function(id){var r=tx.objectStore('meta').get(id);r.onsuccess=protect(tx,function(){values[id]=r.result?r.result.revision:0;if(!--pending)done(values);});});}
+ function lookup(key){
+   var lookupKey=syyCacheIdentity+':'+key;if(lookups.has(lookupKey))return lookups.get(lookupKey);
+   var pending=scope().then(function(owner){if(!owner)return null;return transact('readonly',function(tx,set){var record,epochs,scopes=dependencies(key),a=tx.objectStore('records').get(owner+':'+key);a.onsuccess=protect(tx,function(){record=a.result;combine();});revisions(tx,owner,scopes,function(values){epochs=values;combine();});function combine(){if(!epochs||a.readyState!=='done')return;var valid=record&&record.schema===2&&record.scope===owner&&record.key===key&&record.epochs&&Object.keys(epochs).every(function(k){return record.epochs[k]===epochs[k];})&&eligible(key,record.raw);set({scope:owner,revision:epochs[owner],epochs:epochs,record:valid?record:null});}});}).then(function(found){if(found&&found.record)stats.hits++;else stats.misses++;return found;}).catch(function(){stats.errors++;return null;}).finally(function(){lookups.delete(lookupKey);});lookups.set(lookupKey,pending);return pending;
+ }
+ function put(key,record,stamp){
+   if(!record||!stamp||!stamp.scope||!stamp.epochs||!eligible(key,record.raw)||stamp.scope!==activeScope)return Promise.resolve(null);
+   return transact('readwrite',function(tx,set){var records=tx.objectStore('records');revisions(tx,stamp.scope,dependencies(key),function(epochs){if(stamp.scope!==activeScope||Object.keys(epochs).some(function(k){return epochs[k]!==stamp.epochs[k];}))return;
+     records.put(Object.assign({},record,{schema:2,id:stamp.scope+':'+key,scope:stamp.scope,revision:stamp.revision,epochs:epochs,syncedAt:Date.now()}));
+     var scan=records.openCursor(),items=[];scan.onsuccess=protect(tx,function(){var cursor=scan.result;if(cursor){var value=cursor.value;if(typeof value.raw!=='string'||!eligible(value.key,value.raw)||!Number.isFinite(value.expiresAt)||value.expiresAt<=Date.now()||!Number.isFinite(value.checkedAt)){cursor.delete();stats.evictions++;}else items.push({id:value.id,scope:value.scope,at:value.checkedAt,bytes:value.raw.length*2});cursor.continue();return;}
+       items.sort(function(a,b){return a.at-b.at;});var local=items.filter(function(x){return x.scope===stamp.scope;}),localBytes=local.reduce(function(n,x){return n+x.bytes;},0),removed=new Set();
+       while(local.length>40||localBytes>8000000){var first=local.shift();records.delete(first.id);removed.add(first.id);localBytes-=first.bytes;stats.evictions++;}
+       items=items.filter(function(x){return !removed.has(x.id);});var bytes=items.reduce(function(n,x){return n+x.bytes;},0);while(items.length>80||bytes>16000000){var first=items.shift();records.delete(first.id);bytes-=first.bytes;stats.evictions++;}stats.bytes=bytes;stats.entries=items.length;stats.writes++;set(true);
+     });
+   });});
+ }
+ function purge(owner,scopes){if(!owner)return Promise.resolve(null);return transact('readwrite',function(tx,set){var store=tx.objectStore('meta');(scopes?scopes.map(function(s){return owner+':'+s;}):[owner]).forEach(function(id){var request=store.get(id);request.onsuccess=protect(tx,function(){store.put({id:id,revision:(request.result?request.result.revision:0)+1});});});var scan=tx.objectStore('records').openCursor();scan.onsuccess=protect(tx,function(){var cursor=scan.result;if(cursor){if(cursor.value.scope===owner&&(!scopes||dependencies(cursor.value.key).some(function(s){return scopes.includes(s);})))cursor.delete();cursor.continue();}});set(true);});}
+ function invalidate(scopes,notify){var owner=activeScope;if(owner)purge(owner,scopes);else if(scopePromise)scopePromise.then(function(value){if(value)purge(value,scopes);});if(notify&&channel)try{channel.postMessage({type:'invalidate',scopes:scopes});}catch(e){}}
+ function clear(){var owner=activeScope;++scopeRun;if(channel)try{channel.postMessage({type:'logout'});channel.close();}catch(e){}channel=null;activeScope='';scopePromise=null;scopeIdentity='';return purge(owner);}
+ return {enabled:!!enabled,eligible:eligible,lookup:lookup,put:put,invalidate:invalidate,clear:clear,connect:scope,stats:stats};
+})();
+syyCacheStats.disk=syyDiskCache.stats;
+function syyReadPolicy(name,args){
+ var masters=['Master_Brands','Master_Categories','Master_Vendors','Master_Zones','Master_Cars'],catalog=['Master_Products'].concat(masters),images=catalog.concat(['Product_Images']);
+ var scopes={getBrands:['Master_Brands'],getCategories:['Master_Categories'],getVendorsFull:['Master_Vendors'],getZonesFull:['Master_Zones'],getCarsFull:['Master_Cars'],getCustomersFull:['Master_Customers'],
+   getAllMasterDropdowns:masters,getAllProducts:images,getProductCatalogPage:images,getProductCatalogFacets:catalog,getProductImageBatch:['Product_Images'],getProductImageCatalog:['Product_Images'],
+  getDashboardBootstrap:catalog.concat(['Stock_Movements','Purchase_Orders']),getStockMovementPage:catalog.concat(['Stock_Movements','Purchase_Orders']),getStockMovements:catalog.concat(['Stock_Movements','Purchase_Orders']),getStockMovementDetail:catalog.concat(['Stock_Movements','Purchase_Orders']),
+  getPurchaseOrderPageData:images.concat(['Purchase_Orders']),getQuotationPageData:images.concat(['Master_Customers','Quotations']),getQuotationListData:['Quotations'],getTaxInvoicePageData:images.concat(['Master_Customers','Master_Tax_Invoice']),getTaxInvoiceListData:['Master_Tax_Invoice']};
+ if(!Object.prototype.hasOwnProperty.call(scopes,name))return null;
+ var o=args&&args[0];if(['getAllProducts','getProductCatalogPage'].includes(name)&&o&&(o.compact||o.includeImages===false))scopes[name]=catalog;
+ if(['getQuotationPageData','getTaxInvoicePageData'].includes(name)){o=args&&args[1]||{};if(o.deferSections)scopes[name]=[name==='getQuotationPageData'?'Quotations':'Master_Tax_Invoice'];else if(o.editorOnly)scopes[name]=(o.compactCatalog?catalog:images).concat(['Master_Customers']);else if(o.compactCatalog)scopes[name]=scopes[name].filter(function(x){return x!=='Product_Images';});}
+ if(name==='getPurchaseOrderPageData'&&o&&o.section)scopes[name]=o.section==='history'?['Purchase_Orders','Master_Vendors']:catalog.concat(['Purchase_Orders']);
+ var stable=scopes[name].every(function(x){return masters.indexOf(x)>=0||x==='Master_Customers';});
+ return {scopes:scopes[name],ttl:stable?120000:30000,maxAge:stable?300000:120000,persist:stable||name==='getProductCatalogFacets'};
+}
+function syyCanonical(value){if(Array.isArray(value))return value.map(syyCanonical);if(value&&typeof value==='object'){var result={};Object.keys(value).sort().forEach(function(k){if(!['__proto__','constructor','prototype'].includes(k))result[k]=syyCanonical(value[k]);});return result;}return value;}
+function syyReadArgs(name,args){
+ args=JSON.parse(JSON.stringify(args||[]));
+ // Snapshot renewal controls freshness, never the identity of the visible query.
+ args.forEach(function(arg){if(arg&&typeof arg==='object'&&!Array.isArray(arg)){delete arg.refreshSnapshot;if(name==='getDashboardBootstrap')delete arg.catalogSection;if(['getQuotationPageData','getTaxInvoicePageData'].includes(name))delete arg.sectionVersions;}});
+ if(name==='getProductCatalogFacets'){
+  var filters={},column=args[1];Object.keys(args[0]&&args[0].filters||{}).sort().forEach(function(k){var values=args[0].filters[k];if(k!==column&&Array.isArray(values)&&values.length)filters[k]=Array.from(new Set(values)).sort();});args=[{filters:filters},column];
+ }
+ return syyCanonical(args);
+}
+function syyCachePrefix(){var id=syyIdentity();return id&&id.owner?'syy_data_v1:'+encodeURIComponent(id.owner)+':'+id.role+':'+encodeURIComponent(typeof WEB_APP_URL==='string'?WEB_APP_URL:location.origin+location.pathname)+':':null;}
+function syyCacheStorageKey(key){var hash=2166136261;for(var i=0;i<key.length;i++)hash=Math.imul(hash^key.charCodeAt(i),16777619);return syyCachePrefix()+String(hash>>>0);}
+function syyClearReadCache(){syyFenceReadPool();syyDiskCache.clear();syyReadCache.clear();syyReadLatest.clear();syyDirtyReadScopes.clear();syyLastCheckedAt=0;syyLastReadSource='';syyReadDirty=false;syyCacheScopes.forEach(function(scope){syyCacheEpochs[scope]=(syyCacheEpochs[scope]||0)+1;});try{var prefix=syyCachePrefix();if(prefix)Object.keys(sessionStorage).forEach(function(k){if(k.startsWith(prefix))sessionStorage.removeItem(k);});}catch(e){}}
+function syyEnsureCacheIdentity(){var id=syyIdentity(),identity=JSON.stringify([id,typeof AUTH_TOKEN==='string'?AUTH_TOKEN:'']);if(identity!==syyCacheIdentity){syyDiskCache.clear();syyReadCache.clear();syyCacheScopes.forEach(function(s){syyCacheEpochs[s]=(syyCacheEpochs[s]||0)+1;});syyCacheIdentity=identity;syyDiskCache.connect();}return !!(id&&id.owner&&typeof AUTH_TOKEN==='string'&&AUTH_TOKEN&&!window.syyExpiryStarted);}
+function syyCacheEpoch(scopes){return scopes.map(function(s){return syyCacheEpochs[s]||0;}).join('|');}
+function syyInvalidateReadScopes(scopes,notify,preserveRevision){
+ scopes=(scopes||[]).filter(function(s){return syyCacheScopes.includes(s);});if(!scopes.length)return;
+ syyFenceReadPool();
+ syyDiskCache.invalidate(scopes,notify);
+ scopes.forEach(function(s){syyCacheEpochs[s]=(syyCacheEpochs[s]||0)+1;});syyCacheStats.invalidations++;
+ syyReadCache.forEach(function(record,key){if(record.scopes.some(function(s){return scopes.includes(s);}))syyReadCache.delete(key);});
+ try{var prefix=syyCachePrefix();if(prefix)Object.keys(sessionStorage).forEach(function(k){if(!k.startsWith(prefix))return;try{var record=JSON.parse(sessionStorage.getItem(k));if(record.scopes.some(function(s){return scopes.includes(s);}))sessionStorage.removeItem(k);}catch(e){sessionStorage.removeItem(k);}});}catch(e){}
+ if(!preserveRevision&&syyFreshState&&scopes.some(function(s){return syyCacheUsedScopes.has(s);})){syyFreshState.revision++;syyFreshState.dirty=true;}
+ scopes.forEach(function(s){if(syyCacheUsedScopes.has(s))syyDirtyReadScopes.add(s);});syyReadDirty=syyDirtyReadScopes.size>0;
+ syyUxStatus();
+ if(notify){var message={action:'CACHE_INVALIDATED',scopes:scopes};syyPostParent(message);document.querySelectorAll('iframe[data-channel]').forEach(function(frame){if(frame.src)syyPostFrame(frame,message);});}
+}
+function syyWriteScopes(name,args){
+ if(name==='correctStockIssue')return ['Master_Products','Stock_Movements','Quotations'];
+ var mapping={saveBrand:['Master_Brands'],deleteBrand:['Master_Brands'],saveCategory:['Master_Categories'],deleteCategory:['Master_Categories'],saveVendor:['Master_Vendors'],deleteVendor:['Master_Vendors'],saveZone:['Master_Zones'],deleteZone:['Master_Zones'],saveCar:['Master_Cars'],deleteCar:['Master_Cars'],saveCustomer:['Master_Customers'],deleteCustomer:['Master_Customers'],
+  saveProduct:['Master_Products'],deleteProduct:['Master_Products','Product_Images'],generateProductBarcode:['Master_Products'],
+  uploadProductImage:['Product_Images','Master_Products'],deleteProductImage:['Product_Images','Master_Products'],setPrimaryProductImage:['Product_Images','Master_Products'],moveProductImage:['Product_Images','Master_Products'],commitProductImageDraft:['Product_Images','Master_Products'],
+  uploadProductImageV2:['Product_Images','Master_Products'],deleteProductImageV2:['Product_Images','Master_Products'],setPrimaryProductImageV2:['Product_Images','Master_Products'],deleteProductWithImagesV2:['Product_Images','Master_Products'],
+  savePurchaseOrder:['Purchase_Orders'],updatePurchaseOrderStatus:['Purchase_Orders'],deletePurchaseOrder:['Purchase_Orders'],receiveGoods:['Master_Products','Stock_Movements','Purchase_Orders'],issueStock:['Master_Products','Stock_Movements','Quotations'],
+  saveQuotation:['Quotations'],updateQuotationStatus:['Quotations'],deleteQuotation:['Quotations'],markQuotationStockIssued:['Quotations'],saveTaxInvoice:['Master_Tax_Invoice'],deleteTaxInvoice:['Master_Tax_Invoice']};
+ return name==='saveMasterData'?[args&&args[0]]:mapping[name]||[];
+}
+// Only immutable wire snapshots can cross frames. Never promote a partial
+// preview, disk record or a catalog that lacks the requested image flags.
+var syyLeanKey='getAllProducts[{"compact":true}]';
+var syyRichKey='getAllProducts[{"compact":true,"includeImageStatus":true}]';
+function syySharedCatalog(key,policy){
+ if(!syyCacheIdentity||key!==syyLeanKey&&key!==syyRichKey)return null;
+ var snapshot=syyReadCoordinator().catalog;
+ if(!snapshot||snapshot.identity!==syyCacheIdentity)return null;
+ var record=snapshot.record;
+ if(Date.now()-record.checkedAt>=policy.ttl||record.scopes.join('|')!==policy.scopes.join('|'))return null;
+ if(key===record.key)return Object.assign({},record);
+ if(key!==syyLeanKey||record.key!==syyRichKey)return null;
+ try{
+   var packed=JSON.parse(record.raw);
+   if(packed.fields.pop()!=='hasImage')return null;
+   packed.rows.forEach(function(row){row.pop();});
+   return Object.assign({},record,{key:key,raw:JSON.stringify(packed)});
+ }catch(ignored){return null;}
+}
+function syyCacheRecord(key,policy){
+ var record=syyReadCache.get(key);
+ if(!record||Date.now()-record.checkedAt>=policy.ttl)record=syySharedCatalog(key,policy)||record;
+ if(!record&&policy.persist)try{var raw=syyCachePrefix()&&sessionStorage.getItem(syyCacheStorageKey(key));record=raw&&JSON.parse(raw);if(record&&record.key===key&&Array.isArray(record.scopes)&&record.scopes.join('|')===policy.scopes.join('|')&&typeof record.raw==='string'&&typeof record.version==='string'){JSON.parse(record.raw);record.checkedAt=0;syyReadCache.set(key,record);}else record=null;}catch(e){record=null;}
+ if(!record||!Number.isFinite(record.loadedAt)||!Number.isFinite(record.checkedAt)||record.loadedAt>Date.now()||record.checkedAt>Date.now()||Date.now()-record.loadedAt>=policy.maxAge||Number.isFinite(record.expiresAt)&&record.expiresAt<=Date.now()){syyReadCache.delete(key);return null;}
+ syyReadCache.delete(key);syyReadCache.set(key,record);
+ return record;
+}
+function syyStoreRead(key,policy,data,version,previous,serialized,expiresAt){
+ try{var raw=serialized||JSON.stringify(data);if(raw.length>(key.startsWith('getAllProducts[')?4000000:3000000))return;var now=Date.now(),record={key:key,raw:raw,version:version,scopes:policy.scopes,loadedAt:previous?previous.loadedAt:now,checkedAt:now};
+  record.expiresAt=previous&&Number.isFinite(previous.expiresAt)?previous.expiresAt:now+policy.maxAge;var sections=data&&data.sectionVersions;
+  if(Number.isFinite(expiresAt))record.expiresAt=Math.min(record.expiresAt,expiresAt);
+  ['products','customers'].forEach(function(name){var s=sections&&sections[name];if(s&&Number.isFinite(s.loadedAt))record.expiresAt=Math.min(record.expiresAt,s.loadedAt+(name==='products'?300000:600000));});
+  syyReadCache.delete(key);syyReadCache.set(key,record);
+  if((key===syyLeanKey||key===syyRichKey)&&typeof version==='string'&&syyCacheIdentity){
+    var pool=syyReadCoordinator();
+    pool.catalog={identity:syyCacheIdentity,record:Object.assign({},record)};
+  }
+  var size=0;syyReadCache.forEach(function(r){size+=r.raw.length;});while(syyReadCache.size>40||size>6000000){var oldest=syyReadCache.keys().next().value;size-=syyReadCache.get(oldest).raw.length;syyReadCache.delete(oldest);}
+  if(policy.persist&&syyCachePrefix()&&raw.length<100000){var prefix=syyCachePrefix(),storageKey=syyCacheStorageKey(key),keys=Object.keys(sessionStorage).filter(function(k){return k.startsWith(prefix);}),total=0;keys.forEach(function(k){total+=(sessionStorage.getItem(k)||'').length;});if(total+raw.length>250000)keys.forEach(function(k){sessionStorage.removeItem(k);});sessionStorage.setItem(storageKey,JSON.stringify(record));}
+ }catch(e){} // Quota/private mode never blocks a successful business read.
+}
+window.addEventListener('message',function(event){
+ if(!syyTrustedParentMessage(event))return;var d=event.data,scopes=[];
+ if(d.action==='CACHE_INVALIDATED')scopes=d.scopes;
+ if(d.action==='PRODUCT_DELTA')scopes=['Master_Products','Product_Images'];
+ if(d.action==='STOCK_DELTA')scopes=['Master_Products','Stock_Movements'];
+ if(d.action==='MASTER_DELTA'){var map={brands:'Master_Brands',categories:'Master_Categories',vendors:'Master_Vendors',zones:'Master_Zones',cars:'Master_Cars',customers:'Master_Customers'};scopes=[map[d.kind]];}
+ if(d.action==='REFRESH_PRODUCTS')scopes=['Master_Products','Product_Images'];
+ if(d.action==='REFRESH_STOCK_FULL')scopes=['Master_Products','Stock_Movements','Purchase_Orders'];
+ if(d.action==='REFRESH_DROPDOWNS')scopes=['Master_Brands','Master_Categories','Master_Vendors','Master_Zones','Master_Cars'];
+ if(['SESSION_EXPIRED','CLEAR_LOCAL_STATE'].includes(d.action))syyClearReadCache();else syyInvalidateReadScopes(scopes,false);
+});
+// Explicit refresh validates versions first. Hard expiry and critical/security
+// checks still require the ordinary authoritative server read when necessary.
+document.addEventListener('click',function(event){var button=event.target.closest&&event.target.closest('button');if(button&&/รีเฟรช/.test(button.textContent)){syyReadFresh=true;setTimeout(function(){syyReadFresh=false;},0);}},true);
+var syyReadFresh=false,syyPendingReads=new Map();
+function syyUnpackCatalog(data){
+ if(!data||data.catalogFormat!==1)return data;
+ if(!Array.isArray(data.fields)||!Array.isArray(data.rows)||data.fields.some(function(key){return typeof key!=='string';})||data.rows.some(function(row){return !Array.isArray(row)||row.length!==data.fields.length;}))throw Error('ข้อมูลสินค้าไม่ครบ กรุณาลองใหม่');
+ return data.rows.map(function(values){var row={imageUrl:'',imageUrls:[],primaryImageIndex:0,imageUpdateTime:''};data.fields.forEach(function(key,i){if(key!=='__proto__'&&key!=='constructor'&&key!=='prototype')row[key]=values[i];});row.id=row.productCode;return row;});
+}
+function syyDecodeRead(data){data=syyUnpackCatalog(data);if(data&&data.products)data.products=syyUnpackCatalog(data.products);if(data&&data.movements&&data.movements.movementFormat===1){var packed=data.movements,allowed=['id','docNo','billNo','issueStatus','reversal','billCountDelta','type','productCode','productName','qty','hasQty','stockAfter','unitPrice','costPrice','hasUnitPrice','hasCostPrice','reason','refNo','note','user','timestamp','committedAt','businessDate'];if(!Array.isArray(packed.fields)||packed.fields.some(function(k){return !allowed.includes(k);})||!Array.isArray(packed.rows)||packed.rows.some(function(r){return !Array.isArray(r)||r.length!==packed.fields.length;}))throw Error('ข้อมูลประวัติไม่ครบ');data.movements=packed.rows.map(function(r){var m={};packed.fields.forEach(function(k,i){m[k]=r[i];});return m;});}return data;}
+// Disk snapshots only prepare a bootstrap. The authenticated server must
+// validate owner/session/version/age before the page displays these products.
+async function syyLookupDiskRead(key){
+  let stamp=await syyDiskCache.lookup(key);
+  // POS/overview can use the richer product projection, never the reverse.
+  // Keep its original timestamp and still validate the version with GAS.
+  if(key==='getAllProducts[{"compact":true}]'&&stamp&&!stamp.record){
+    const rich=await syyDiskCache.lookup('getAllProducts[{"compact":true,"includeImageStatus":true}]');
+    if(rich?.record&&rich.scope===stamp.scope&&JSON.stringify(rich.epochs)===JSON.stringify(stamp.epochs)){
+      try{
+        const catalog=JSON.parse(rich.record.raw);
+        if(catalog.fields.pop()==='hasImage'){
+          catalog.rows.forEach(row=>row.pop());
+          const raw=JSON.stringify(catalog);
+          if(syyDiskCache.eligible(key,raw))stamp={...stamp,record:{...rich.record,key,raw}};
+        }
+      }catch(ignored){}
+    }
+  }
+  return stamp;
+}
+function syyRestoreCatalog(done){
+ var key='getAllProducts[{"compact":true}]';if(!syyEnsureCacheIdentity()){done(null);return;}
+ var owner=syyCacheIdentity,policy=syyReadPolicy('getAllProducts',[{compact:true}]),record=syyCacheRecord(key,policy);
+ var epoch=syyCacheEpoch(policy.scopes);
+ function finish(r){try{if(!syyEnsureCacheIdentity()||owner!==syyCacheIdentity||epoch!==syyCacheEpoch(policy.scopes)||!r||typeof r.version!=='string'){done(null);return;}var packed=JSON.parse(r.raw);if(!syyDiskCache.eligible(key,r.raw)){done(null);return;}done({products:syyUnpackCatalog(packed),section:{version:r.version,loadedAt:r.loadedAt},expiresAt:r.expiresAt});}catch(e){done(null);}}
+ if(record){finish(record);return;}syyLookupDiskRead(key).then(function(stamp){finish(stamp&&stamp.record);}).catch(function(){done(null);});
+}
+function syySeedCatalog(packed,section,identity,sourceScopes,epoch){
+ if(!packed||!section||typeof section.version!=='string'||!Number.isFinite(section.loadedAt))return;
+ var key='getAllProducts[{"compact":true}]',policy=syyReadPolicy('getAllProducts',[{compact:true}]),raw=JSON.stringify(packed);
+ if(!syyDiskCache.eligible(key,raw)||Date.now()-section.loadedAt>=policy.maxAge)return;
+ syyStoreRead(key,policy,packed,section.version,{loadedAt:section.loadedAt},raw,section.loadedAt+policy.maxAge);
+ var record=syyReadCache.get(key);if(record)syyDiskCache.lookup(key).then(function(stamp){if(identity===syyCacheIdentity&&epoch===syyCacheEpoch(sourceScopes))return syyDiskCache.put(key,record,stamp);});
+}
+function callApi(fnName,args,onSuccess,onFailure,options){
+ if(typeof syyReadLoading==='function'&&/^(get|fetch)/.test(fnName)&&!(options&&options.loadingManaged)){var stopLoading=syyReadLoading(fnName,args);return callApi(fnName,args,function(data,info){stopLoading();if(onSuccess)onSuccess(data,info);},function(error){stopLoading();if(onFailure)onFailure(error);else swyError('โหลดข้อมูลไม่สำเร็จ',esc(syyErrorMessage(error)));},Object.assign({},options,{loadingManaged:true}));}
+ if(!/^(get|fetch)/.test(fnName))return syyCallApiRaw(fnName,args,function(data){if(data&&data.success!==false)syyInvalidateReadScopes(syyWriteScopes(fnName,args),true);if(onSuccess)onSuccess(data);},function(error){syyInvalidateReadScopes(syyWriteScopes(fnName,args),true);if(onFailure)onFailure(error);else swyError('ดำเนินการไม่สำเร็จ',esc(syyErrorMessage(error)));});
+ options=options||{};var policy=syyReadPolicy(fnName,args),canCache=syyEnsureCacheIdentity(),manual=options.manual===true||syyReadFresh,authoritative=options.authoritative===true;
+ if(manual&&!authoritative)args=(args||[]).map(function(x){if(x&&typeof x==='object'&&!Array.isArray(x)&&Object.prototype.hasOwnProperty.call(x,'force'))return Object.assign({},x,{force:false});return x;});
+ var force=authoritative||!manual&&(options.fresh||(args||[]).some(function(x){return x&&typeof x==='object'&&(x.force||x.cursor&&x.cursorMode!==true);}));
+ var canonical=syyReadArgs(fnName,args),key=fnName+JSON.stringify(canonical);
+ if(authoritative&&policy){var refreshing=syyPendingReads.get(key+':'+syyCacheIdentity+':'+syyCacheEpoch(policy.scopes)+':true:true');if(refreshing){refreshing.push({ok:onSuccess,fail:onFailure});return;}syyInvalidateReadScopes(policy.scopes,true,true);}
+ var record=policy&&canCache&& !force?syyCacheRecord(key,policy):null;
+ if(policy)policy.scopes.forEach(function(s){syyCacheUsedScopes.add(s);});
+ var identity=syyCacheIdentity,epoch=policy&&syyCacheEpoch(policy.scopes);
+ if(policy&&canCache&&!record&&!force&&syyDiskCache.enabled&&syyDiskCache.eligible(key)&&!options.diskReady){
+   syyLookupDiskRead(key).then(function(stamp){
+     syyEnsureCacheIdentity();
+     if(identity!==syyCacheIdentity||epoch!==syyCacheEpoch(policy.scopes)){if(onFailure)onFailure({message:'ข้อมูลเปลี่ยนแปลงระหว่างโหลด กรุณาโหลดใหม่'});return;}
+     if(stamp&&stamp.record){var saved=stamp.record;if(Array.isArray(saved.scopes)&&saved.scopes.join('|')===policy.scopes.join('|')&&typeof saved.version==='string'){saved.checkedAt=0;syyReadCache.set(key,saved);}}
+     callApi(fnName,args,onSuccess,onFailure,Object.assign({},options,{manual:manual,diskReady:true,diskStamp:stamp,validate:true}));
+   });return;
+ }
+ if(record&&!manual&&!syyReadRevalidate&&!options.validate&&Date.now()-record.checkedAt<policy.ttl){var hitSequence=syyReadLatest.get(key+':'+identity);syyCacheStats.hits++;setTimeout(function(){syyEnsureCacheIdentity();if(identity!==syyCacheIdentity||epoch!==syyCacheEpoch(policy.scopes)||hitSequence!==syyReadLatest.get(key+':'+identity)){if(onFailure)onFailure({message:'ข้อมูลเปลี่ยนแปลง กรุณาโหลดใหม่'});return;}syyLastReadAt=syyUxLoaded=record.loadedAt;syyLastReadSource='memory';syyUxStatus();if(onSuccess)onSuccess(syyDecodeRead(JSON.parse(record.raw)),{section:{version:record.version,loadedAt:record.loadedAt}});if(typeof syyReportReadState==='function')syyReportReadState(true,null,options.background);},0);return;}
+ var pendingKey=key+':'+identity+':'+epoch+':'+!!force+':'+!!authoritative+(manual?':manual':''),listeners=syyPendingReads.get(pendingKey);if(listeners){listeners.push({ok:onSuccess,fail:onFailure});return;}
+ if(authoritative)syyCacheStats.authoritative++;
+ if(manual)syyCacheStats.manual++;
+ syyCacheStats.misses++;if(record)syyCacheStats.revalidations++;
+ listeners=[{ok:onSuccess,fail:onFailure}];syyPendingReads.set(pendingKey,listeners);var rpcStarted=Date.now(),measured=false,fenceKey=key+':'+identity,requestSequence=++syyReadSequence;
+ syyReadLatest.delete(fenceKey);syyReadLatest.set(fenceKey,requestSequence);while(syyReadLatest.size>200)syyReadLatest.delete(syyReadLatest.keys().next().value);
+ var rpcTiming={};function measure(failed){if(measured)return;measured=true;var m=syyCacheStats.byApi[fnName]||(syyCacheStats.byApi[fnName]={rpcCount:0,errorCount:0,totalMs:0,maxMs:0,lastMs:0,slowCount:0});m.lastMs=Math.max(0,Date.now()-rpcStarted);m.rpcCount++;m.errorCount+=failed?1:0;m.slowCount=(m.slowCount||0)+(m.lastMs>=3000?1:0);m.totalMs+=m.lastMs;m.maxMs=Math.max(m.maxMs,m.lastMs);m.samples=(m.samples||[]).concat([Object.assign({totalMs:m.lastMs,failed:!!failed},rpcTiming)]).slice(-20);var sorted=m.samples.map(function(x){return x.totalMs;}).sort(function(a,b){return a-b;});m.p50Ms=sorted[Math.ceil(sorted.length*.5)-1];m.p95Ms=sorted[Math.ceil(sorted.length*.95)-1];}
+ function failed(error){if(error&&error.timing)Object.assign(rpcTiming,error.timing);if(error&&error.code)rpcTiming.code=error.code;if(error&&error.dispatched===false&&!error.timeout)syyCacheStats.cancelled=(syyCacheStats.cancelled||0)+1;else measure(true);syyPendingReads.delete(pendingKey);if(error&&error.code!=='READ_SUPERSEDED'&&typeof syyReportReadState==='function')syyReportReadState(false,error,options.background);listeners.forEach(function(x){try{if(x.fail)x.fail(error);else swyError('โหลดข้อมูลไม่สำเร็จ',esc(error.message||''));}catch(e){setTimeout(function(){throw e;},0);}});}
+ syyCallApiRaw(fnName,args,function(data,transport){
+   if(transport)Object.assign(rpcTiming,transport);
+   syyEnsureCacheIdentity();
+   if(policy&&(identity!==syyCacheIdentity||epoch!==syyCacheEpoch(policy.scopes)||syyReadLatest.get(fenceKey)!==requestSequence)){failed({message:'ข้อมูลเปลี่ยนแปลงระหว่างโหลด กรุณาโหลดใหม่'});return;}
+   var version=null,previous=null,expiresAt=null;if(data&&data.__syyCache===1){if(data.timings)['authMs','operationMs','serverMs','movementHttpMs','movementHttpRequests','poHttpMs','poHttpRequests'].forEach(function(k){if(Number.isFinite(data.timings[k])&&data.timings[k]>=0)rpcTiming[k]=data.timings[k];});version=data.version;expiresAt=data.expiresAt;if(data.notModified){if(!record){failed({message:'แคชหมดอายุ กรุณาโหลดใหม่'});return;}previous=record;data=JSON.parse(record.raw);syyCacheStats.notModified++;}else data=data.data;}
+   var wireProducts=data&&data.products&&data.products.catalogFormat===1?data.products:null,catalogSection=data&&(data.catalogSection||data.sectionVersions&&data.sectionVersions.products);
+   var wireRaw,decodeStarted=Date.now();try{if(policy&&canCache&&version!==null)wireRaw=previous?previous.raw:JSON.stringify(data);data=syyDecodeRead(data);}catch(error){failed(error);return;}rpcTiming.decodeMs=Math.max(0,Date.now()-decodeStarted);rpcTiming.wireChars=previous?0:wireRaw?wireRaw.length:undefined;rpcTiming.source=previous?'validated-cache':'server';
+   if(policy&&manual&&!previous)syyInvalidateReadScopes(policy.scopes,true,true);
+   syyLastReadAt=previous?previous.loadedAt:Date.now();syyUxLoaded=syyLastReadAt;syyLastCheckedAt=Date.now();syyLastReadSource=previous?'validated-cache':'server';if(policy)policy.scopes.forEach(function(s){syyDirtyReadScopes.delete(s);});syyReadDirty=syyDirtyReadScopes.size>0;
+   // Only protocol-aware servers produce cacheable results. Old deployments
+   // retain their existing behavior until source is synchronized as one release.
+   if(policy&&canCache&&version!==null){syyStoreRead(key,policy,data,version,previous,wireRaw,expiresAt);var stored=syyReadCache.get(key);if(stored&&syyDiskCache.eligible(key,stored.raw)){if(manual&&!previous)syyDiskCache.lookup(key).then(function(stamp){return syyDiskCache.put(key,stored,stamp);});else syyDiskCache.put(key,stored,options.diskStamp);}}
+   // A bootstrap includes edit dropdowns; ordinary navigation needs the same
+   // rows without them. Reuse that visited page without another request.
+   if(canCache&&version!==null&&fnName==='getAllProducts'&&args[0]&&args[0].paged&&data&&data.catalogPage){var pageArgs=JSON.parse(JSON.stringify(args));pageArgs[0].includeMasters=false;var pageData=Object.assign({},data),pageKey='getProductCatalogPage'+JSON.stringify(syyReadArgs('getProductCatalogPage',pageArgs));delete pageData.masters;if((syyReadLatest.get(pageKey+':'+identity)||0)<=requestSequence)syyStoreRead(pageKey,syyReadPolicy('getProductCatalogPage',pageArgs),pageData,version,syyReadCache.get(key),undefined,expiresAt);}
+   if(canCache&&data&&data.facets&&typeof data.facetVersion==='string')Object.keys(data.facets).forEach(function(column){var facet=data.facets[column];if(facet&&Array.isArray(facet.values))syyStoreRead('getProductCatalogFacets'+JSON.stringify(syyReadArgs('getProductCatalogFacets',[{},column])),syyReadPolicy('getProductCatalogFacets'),facet,data.facetVersion,previous,undefined,expiresAt);});
+   if(policy&&canCache&&version!==null&&wireProducts)syySeedCatalog(wireProducts,catalogSection,identity,policy.scopes,epoch);
+   // Cache records store the wire JSON. Only other listeners need an isolated copy.
+   var readSucceeded=!(data&&data.success===false);
+   var section=typeof version==='string'?{version:version,loadedAt:syyLastReadAt}:null;
+   measure(false);syyPendingReads.delete(pendingKey);syyUxStatus();var rendered=false,renderFailed=false;listeners.forEach(function(x,i){try{if(x.ok)x.ok(policy&&i<listeners.length-1?JSON.parse(JSON.stringify(data)):data,{notModified:!!previous,manual:manual,section:section});rendered=true;}catch(e){renderFailed=true;if(typeof syyReportReadState==='function')syyReportReadState(false,{code:'RENDER_FAILED'},options.background);setTimeout(function(){throw e;},0);}});
+   if(rendered&&!renderFailed&&readSucceeded&&typeof syyReportReadState==='function')syyReportReadState(true,null,options.background);
+ },failed,policy&&canCache?{protocol:1,version:record&&record.version,loadedAt:record&&record.loadedAt,expiresAt:record&&record.expiresAt,manual:!!manual,refresh:!!authoritative}:undefined,options);
+}
+</script>

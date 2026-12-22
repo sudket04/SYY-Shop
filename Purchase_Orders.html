@@ -94,7 +94,17 @@
   @media(max-width:767px){.stat-strip{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.stat-card{min-width:0;padding:12px 10px;gap:8px}.stat-card>div{min-width:0}.stat-label{font-size:12px;overflow-wrap:break-word}.stat-value{font-size:18px}.vendor-name{overflow-wrap:anywhere}.tab-bar{overflow-x:auto}.tab-btn{flex-shrink:0}.order-table-wrap,.table-scroll{max-width:100%}}
   @media(max-width:767px){table.history-table{min-width:0}}
   @media(max-width:359px){.stat-strip{grid-template-columns:minmax(0,1fr)}}
-  </style>
+    .purchase-create-tools .toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .purchase-create-tools select{width:auto;max-width:100%;flex:1 1 160px;min-width:0}
+  .purchase-create-tools .search{flex:3 1 290px}
+  .po-tools{background:var(--bg);font-size:13px}
+  #poPage{margin-left:auto}
+  .order-table td small{display:block;color:var(--muted)}
+  #poSelected,.vendor-foot .sum{font-variant-numeric:tabular-nums}
+  .vendor-selection{display:flex;gap:8px;flex-wrap:wrap}
+  .order-table .qty-input[aria-invalid=true]{border-color:var(--danger)}
+  @media(max-width:650px){#poPage{margin-left:0}.po-tools strong{width:100%}}
+</style>
 </head>
 <body data-syy-layout="workspace">
 
@@ -108,8 +118,9 @@
 
   <div class="page-body">
   <div class="tab-bar">
-    <button class="tab-btn active" id="tabBtnCreate" onclick="switchTab('create')">🛒 สร้างใบสั่งซื้อ</button>
-    <button class="tab-btn" id="tabBtnHistory" onclick="switchTab('history')">📋 ประวัติการสั่งซื้อ</button>
+    <button class="tab-btn active" id="tabBtnCreate" onclick="switchTab('create')">สินค้าที่ต้องสั่งซื้อ</button>
+    <button class="tab-btn" id="tabBtnHistory" onclick="switchTab('history')">ใบสั่งซื้อ</button>
+    <button class="tab-btn" id="tabBtnReceive" onclick="switchTab('receive')">รอรับสินค้า</button>
   </div>
 
   <!-- ===== TAB: สร้างใบสั่งซื้อ ===== -->
@@ -126,7 +137,7 @@
       </div>
       <div class="stat-card">
         <div class="stat-icon green">💰</div>
-        <div><div class="stat-value" id="statEstValue">—</div><div class="stat-label">มูลค่าประมาณการ (บาท)</div></div>
+        <div><div class="stat-value" id="statEstValue">—</div><div class="stat-label">มูลค่าที่เลือก (บาท)</div></div>
       </div>
       <div class="stat-card">
         <div class="stat-icon yellow">🕐</div>
@@ -139,9 +150,23 @@
       <div class="toolbar">
         <div class="search">
           <span class="ico" aria-hidden="true">⌕</span>
-          <input type="search" id="createSearchBar" class="input" aria-label="ค้นหาสินค้าที่ต้องสั่งซื้อ" placeholder="ค้นหารหัส / สินค้า / ผู้จัดจำหน่าย / รุ่นรถ" autocomplete="off" oninput="renderCreateTab()">
+          <input type="search" id="createSearchBar" class="input" aria-label="ค้นหาสินค้าที่ต้องสั่งซื้อ" placeholder="ค้นหารหัส / สินค้า / ผู้จัดจำหน่าย / รุ่นรถ" autocomplete="off" oninput="schedulePurchaseSearch()">
         </div>
+        <select class="form-control" aria-label="สถานะการสั่งซื้อ" id="poScope" onchange="renderCreateTab()">
+          <option value="">สินค้าทั้งหมด</option><option value="selected">เลือกไว้</option>
+          <option value="pending">มีใบสั่งซื้อค้าง</option><option value="available">ไม่มีใบค้าง</option>
+          <option value="unassigned">ขาดผู้จำหน่าย</option>
+        </select>
         <span class="count" id="purchaseCreateCount" role="status"></span>
+      </div>
+      <div class="toolbar po-filters" id="poFilters"></div>
+      <div class="toolbar po-tools">
+        <strong id="poSelected" role="status"></strong>
+        <button class="btn btn-ghost" type="button" onclick="reviewSelected()">ตรวจรายการที่เลือก</button>
+        <button class="btn btn-ghost" type="button" onclick="resetPurchaseFilters()">ล้างตัวกรอง</button>
+        <span id="poPage"></span>
+        <button type="button" class="btn btn-ghost" id="poPrev" onclick="renderCreateTab(purchasePage-1)">ก่อนหน้า</button>
+        <button type="button" class="btn btn-ghost" id="poNext" onclick="renderCreateTab(purchasePage+1)">ถัดไป</button>
       </div>
     </section>
 
@@ -180,7 +205,7 @@
             </tr>
           </thead>
           <tbody id="historyTableBody">
-            <tr><td colspan="8" style="text-align:center; padding:40px; color:#94a3b8;">⏳ กำลังโหลดข้อมูล...</td></tr>
+            <tr><td colspan="8" style="text-align:center; padding:40px; color:#94a3b8;"></td></tr>
           </tbody>
         </table>
       </div>
@@ -312,6 +337,9 @@
 <?!= include_('XLFilter'); ?>
 <?!= include_('UiSystem'); ?>
 <?!= include_('Shared'); ?>
+<?!= include_('Loading'); ?>
+<?!= include_('DataService'); ?>
+<?!= include_('TableManager'); ?>
 <script>
   var AUTH_TOKEN  = "<?= authToken ?>";
   var USER_ROLE = "<?= userRole ?>";
@@ -332,8 +360,8 @@
   var pendingSummary={codes:{},pendingCount:0},documentPager,purchaseLoadSequence=0,purchaseLoadingSection='',purchasePageLoaded=false,purchaseCreateLoaded=false,purchaseHistoryLoaded=false;
   syyOnReady(function(){documentPager=syyDocumentPager({container:'#purchaseHistoryCard',searchBefore:'#xlfSummary',readOptions:{section:'history'},api:'getPurchaseOrderPageData',key:'purchaseOrders',id:'poId',rows:function(){return purchaseOrders;},render:function(){renderHistoryTab();updateStatCards();}});});
   var pendingProductCodes = {}; // productCode ที่มีคำสั่งซื้อค้างอยู่ (Pending/Ordered)
-  var checkedState    = {};   // { productCode: true/false } เช็คบ็อกซ์ที่เลือกไว้
-  var qtyState        = {};   // { productCode: qty } จำนวนที่จะสั่ง (แก้ไขได้)
+  var checkedState    = Object.create(null);   // { productCode: true/false } เช็คบ็อกซ์ที่เลือกไว้
+  var qtyState        = Object.create(null);   // { productCode: qty } จำนวนที่จะสั่ง (แก้ไขได้)
   var historyStatusFilter = 'all';
   var pendingConfirmVendor = null; // ข้อมูล vendor ที่กำลังจะสร้าง PO อยู่ใน modal ยืนยัน
   var pendingOrderRequest = null;
@@ -352,15 +380,15 @@
 
   syyOnReady( function() {
     syySetDateInput(document.getElementById('confirmOrderDate'),businessDate());
-    loadAll();
+    if(!purchaseLoadingSection&&!purchasePageLoaded)loadAll();
   });
 
   XLF.bindHeaderClicks('#historyThead', purchaseHistoryRows, renderHistoryTab);
   syyDelegateActions('#historyTableBody',{view:openDetailModal,receive:openReceiveModal,remove:onDeleteOrder});
 
   function loadAll(force,requestedSection) {
-    var savedView=!purchasePageLoaded&&syyLocalGet('view','orders');
-    var section=requestedSection||(savedView&&savedView.tab==='history'||document.getElementById('tabHistory').classList.contains('active')?'history':'create');
+    var savedView=!purchasePageLoaded&&syyLocalGet('screen','orders');
+    var section=requestedSection||(savedView&&['history','receive'].includes(savedView.tab)||document.getElementById('tabHistory').classList.contains('active')?'history':'create');
     var options={section:section,force:force===true};
     if(section==='history'){
       var savedSearch=syyLocalGet('view','purchaseOrders');
@@ -380,16 +408,11 @@
         if(revision!==syyDataRevision()){syyDataFailed();if(documentPager)documentPager.cancel();return;}
         if(purchasePageLoaded&&readInfo&&readInfo.manual&&readInfo.notModified){if(section==='history')purchaseHistoryLoaded=true;else purchaseCreateLoaded=true;if(documentPager)documentPager.cancel();syyDataLoaded(data&&data.snapshotLoadedAt);return;}
         syyDataLoaded(data&&data.snapshotLoadedAt);purchasePageLoaded=true;
-        if(Array.isArray(data&&data.lowStockItems)){lowStockItems=data.lowStockItems;purchaseCreateLoaded=true;}
+        if(Array.isArray(data&&data.lowStockItems)){lowStockItems=data.lowStockItems;purchaseCreateLoaded=true;populatePurchaseFilters();}
         if(Array.isArray(data&&data.purchaseOrders)){purchaseOrders=data.purchaseOrders;purchaseHistoryLoaded=true;}
         if(data.pendingSummary)pendingSummary=data.pendingSummary;
         if(documentPager&&Array.isArray(data.purchaseOrders))documentPager.reset(data.pageInfo,readInfo&&readInfo.manual);
         else if(documentPager)documentPager.cancel();
-
-        lowStockItems.forEach(function(p) {
-          if (!(p.productCode in qtyState)) qtyState[p.productCode] = p.suggestedQty;
-          if (!(p.productCode in checkedState)) checkedState[p.productCode] = true;
-        });
 
         rebuildPendingProductCodes();
 
@@ -443,7 +466,7 @@
         lowStockItems[li].minStock = num(s.minStock);
         lowStockItems[li].costPrice = num(s.costPrice);
         lowStockItems[li].suggestedQty = Math.max(num(s.minStock) - num(s.currentStock), 1);
-        qtyState[s.productCode] = lowStockItems[li].suggestedQty;
+        if(!isPurchaseSelected(lowStockItems[li]))delete qtyState[s.productCode];
       }
     });
     rebuildPendingProductCodes(p?[p]:[]);
@@ -452,17 +475,64 @@
     updateStatCards();
   }
 
+  var purchasePage=1, purchaseSearchTimer, purchaseVisible=[], purchaseReceiving=false;
+  const purchaseFilters = {vendorName:'ผู้จำหน่าย',brandName:'แบรนด์',categoryName:'หมวดหมู่'};
+
+  function populatePurchaseFilters(){
+    const host=document.getElementById('poFilters');
+    for(const [field,label] of Object.entries(purchaseFilters)){
+      let select=document.getElementById('po-'+field);
+      if(!select){
+        select=document.createElement('select');
+        select.id='po-'+field;
+        select.className='form-control';
+        select.setAttribute('aria-label',label);
+        select.onchange=()=>renderCreateTab();
+        host.append(select);
+      }
+      const old=select.value;
+      const names=Array.from(new Set(lowStockItems.map(p=>p[field]).filter(Boolean)));
+      select.replaceChildren(new Option(label+'ทั้งหมด',''));
+      names.sort((a,b)=>a.localeCompare(b,'th')).forEach(name=>select.add(new Option(name,name)));
+      if(names.includes(old))select.value=old;
+    }
+  }
+
+  function resetPurchaseFilters(scope){
+    document.getElementById('createSearchBar').value='';
+    document.getElementById('poScope').value=scope||'';
+    document.querySelectorAll('#poFilters select').forEach(select=>select.value='');
+    renderCreateTab();
+  }
+
+  function reviewSelected(){resetPurchaseFilters('selected');}
+  function schedulePurchaseSearch(){
+    clearTimeout(purchaseSearchTimer);
+    purchaseSearchTimer=setTimeout(()=>renderCreateTab(),120);
+  }
+
+  function isPurchaseSelected(item){
+    return !!item.vendorId && checkedState[item.productCode]===true;
+  }
+
+  function purchaseSelection(items){
+    const selected=items.filter(isPurchaseSelected);
+    const total=selected.reduce((sum,p)=>{
+      const qty=Number(qtyState[p.productCode]??p.suggestedQty);
+      return sum+(Number.isFinite(qty)&&qty>=1?qty*(p.costPrice||0):0);
+    },0);
+    return {selected,total};
+  }
+
   function updateStatCards() {
     document.getElementById('statLowCount').innerText = purchaseCreateLoaded?lowStockItems.length.toLocaleString():'—';
 
-    var vendorIds = {};
-    var estValue  = 0;
-    lowStockItems.forEach(function(p) {
-      if (p.vendorId) vendorIds[p.vendorId] = true;
-      estValue += (qtyState[p.productCode] != null ? qtyState[p.productCode] : p.suggestedQty) * (p.costPrice || 0);
-    });
-    document.getElementById('statVendorCount').innerText = purchaseCreateLoaded?Object.keys(vendorIds).length.toLocaleString():'—';
-    document.getElementById('statEstValue').innerText    = purchaseCreateLoaded?estValue.toLocaleString('th-TH', { maximumFractionDigits: 0 }):'—';
+    const vendors=new Set(lowStockItems.map(p=>p.vendorId).filter(Boolean));
+    const {selected,total}=purchaseSelection(lowStockItems);
+    const hidden=selected.length-purchaseVisible.filter(isPurchaseSelected).length;
+    document.getElementById('poSelected').textContent='เลือก '+selected.length+' รายการ'+(hidden>0?' · นอกหน้านี้ '+hidden:'');
+    document.getElementById('statVendorCount').innerText = purchaseCreateLoaded?vendors.size.toLocaleString():'—';
+    document.getElementById('statEstValue').innerText = purchaseCreateLoaded?total.toLocaleString('th-TH',{maximumFractionDigits:2}):'—';
 
     var pendingCount = pendingSummary.pendingCount;
     document.getElementById('statPendingPO').innerText = pendingCount.toLocaleString();
@@ -472,10 +542,17 @@
   // Tabs
   // ==========================================
   function switchTab(tab) {
+    purchaseReceiving=tab==='receive';
+    document.getElementById('tabBtnReceive').classList.toggle('active',purchaseReceiving);
+    document.getElementById('statusPills').hidden=purchaseReceiving;
+    document.getElementById('statusPills').style.display=purchaseReceiving?'none':'';
+    document.getElementById('purchaseHistoryTitle').textContent=purchaseReceiving?'ใบสั่งซื้อที่รอรับสินค้า':'ประวัติการสั่งซื้อ';
     document.getElementById('tabBtnCreate').classList.toggle('active', tab === 'create');
     document.getElementById('tabBtnHistory').classList.toggle('active', tab === 'history');
     document.getElementById('tabCreate').classList.toggle('active', tab === 'create');
+    if(purchaseReceiving)tab='history';
     document.getElementById('tabHistory').classList.toggle('active', tab === 'history');
+    if(tab==='history'&&purchaseHistoryLoaded)renderHistoryTab();
     if(tab!==purchaseLoadingSection&&(tab==='history'?!purchaseHistoryLoaded:!purchaseCreateLoaded))loadAll(false,tab);
   }
 
@@ -486,13 +563,21 @@
     return esc(str);
   }
 
-  function renderCreateTab() {
+  function renderCreateTab(page) {
+    clearTimeout(purchaseSearchTimer);
+    const scope=document.getElementById('poScope').value;
+    const filters=Object.keys(purchaseFilters).map(key=>[key,document.getElementById('po-'+key)?.value]);
     var q = document.getElementById('createSearchBar').value.toLowerCase().trim();
     var container = document.getElementById('vendorGroupsContainer');
     var noVendorBox = document.getElementById('noVendorWarning');
     if(!purchaseCreateLoaded&&!lowStockItems.length)return;
 
     var filtered = lowStockItems.filter(function(p) {
+      if(scope==='selected'&&!isPurchaseSelected(p))return false;
+      if(scope==='unassigned'&&p.vendorId)return false;
+      if(scope==='pending'&&!pendingProductCodes[p.productCode])return false;
+      if(scope==='available'&&pendingProductCodes[p.productCode])return false;
+      if(filters.some(([key,value])=>value&&p[key]!==value))return false;
       return !q ||
         (p.productCode || '').toLowerCase().includes(q) ||
         (p.productName || '').toLowerCase().includes(q) ||
@@ -501,6 +586,14 @@
     });
     document.getElementById('purchaseCreateCount').textContent=filtered.length.toLocaleString('th-TH')+' รายการ';
 
+    const pageSize=50, pages=Math.max(1,Math.ceil(filtered.length/pageSize));
+    purchasePage=Math.max(1,Math.min(pages,Number(page)||1));
+    filtered.sort((a,b)=>(a.vendorName||'').localeCompare(b.vendorName||'','th'));
+    purchaseVisible=filtered.slice((purchasePage-1)*pageSize,purchasePage*pageSize);
+    document.getElementById('poPage').textContent=purchasePage+' / '+pages;
+    document.getElementById('poPrev').disabled=purchasePage===1;
+    document.getElementById('poNext').disabled=purchasePage===pages;
+    updateStatCards();
     if (lowStockItems.length === 0) {
       container.innerHTML = '<div class="empty-state"><div class="ic">🎉</div><div class="ti">ยอดเยี่ยม! ไม่มีสินค้าที่สต็อกต่ำกว่าขั้นต่ำในตอนนี้</div></div>';
       noVendorBox.style.display = 'none';
@@ -513,10 +606,10 @@
     }
 
     // จัดกลุ่มตาม vendorId; รายการที่ไม่มี vendor แยกไปอีกกลุ่ม
-    var groups = {};   // vendorId -> { vendorName, ..., items:[] }
+    var groups = Object.create(null);   // vendorId -> { vendorName, ..., items:[] }
     var noVendorItems = [];
 
-    filtered.forEach(function(p) {
+    purchaseVisible.forEach(function(p) {
       if (!p.vendorId) { noVendorItems.push(p); return; }
       if (!groups[p.vendorId]) {
         groups[p.vendorId] = {
@@ -569,7 +662,7 @@
     }
 
     var rowsHtml = g.items.map(function(p) {
-      var checked = checkedState[p.productCode] !== false;
+      var checked = isPurchaseSelected(p);
       var qty = qtyState[p.productCode] != null ? qtyState[p.productCode] : p.suggestedQty;
       var lineTotal = qty * (p.costPrice || 0);
       var partTxt = p.partType === 'แท้'   ? '<span class="badge badge-info">แท้</span>'
@@ -579,17 +672,18 @@
 
       return '<tr>' +
         '<td><label class="syy-check-hit"><input type="checkbox" aria-label="เลือกสินค้า '+escHtml(p.productName)+'" ' + (checked ? 'checked' : '') + ' onchange="onItemCheck(\'' + escJs(p.productCode) + '\', this.checked)"></label></td>' +
-        '<td>' + escHtml(p.productName) + pendingTag + '</td>' +
+        '<td>' + escHtml(p.productName) + '<small>'+escHtml(p.productCode)+' · แนะนำ '+escHtml(p.suggestedQty)+'</small>' + pendingTag + '</td>' +
         '<td class="text-center">' + partTxt + '</td>' +
         '<td class="stock-pair"><b>' + p.currentStock + '</b> / ' + p.minStock + '</td>' +
         '<td>' + (p.carModel ? escHtml(p.carModel) : '<span style="color:#cbd5e1;">—</span>') + '</td>' +
         '<td class="text-right">฿ ' + (p.costPrice || 0).toLocaleString('th-TH', {maximumFractionDigits:2}) + '</td>' +
-        '<td class="text-center"><input type="number" min="1" step="any" class="qty-input" id="poQty_' + escHtml(p.productCode) + '" aria-label="จำนวนที่จะสั่ง ' + escHtml(p.productName) + '" aria-describedby="poQtyError_' + escHtml(p.productCode) + '" value="' + escHtml(qty) + '" onchange="onQtyChange(\'' + escJs(p.productCode) + '\', this.value)"><span id="poQtyError_' + escHtml(p.productCode) + '" class="po-qty-error" role="alert"></span></td>' +
+        '<td class="text-center"><input type="number" min="1" step="any" class="qty-input" id="poQty_' + escHtml(p.productCode) + '" aria-label="จำนวนที่จะสั่ง ' + escHtml(p.productName) + '" aria-describedby="poQtyError_' + escHtml(p.productCode) + '" value="' + escHtml(qty) + '" oninput="onQtyChange(\'' + escJs(p.productCode) + '\', this.value)"><span id="poQtyError_' + escHtml(p.productCode) + '" class="po-qty-error" role="alert"></span></td>' +
         '<td class="text-right" id="lineTotal_' + escHtml(p.productCode) + '">฿ ' + lineTotal.toLocaleString('th-TH', {maximumFractionDigits:2}) + '</td>' +
         '</tr>';
     }).join('');
 
-    var vendorSelectedTotal = computeVendorTotal(g);
+    const {selected,total:vendorSelectedTotal}=purchaseSelection(findGroupByVendor(g.vendorId).items);
+    const hidden=selected.length-g.items.filter(isPurchaseSelected).length;
 
     return '<div class="card vendor-card" id="vgroup_' + escHtml(g.vendorId) + '">' +
       '<div class="vendor-head">' +
@@ -602,24 +696,12 @@
         '<th>เลือก</th><th>ชื่อสินค้า</th><th class="text-center">ประเภท</th><th>สต็อก (ปัจจุบัน/ขั้นต่ำ)</th>' +
         '<th>รุ่นรถ</th><th class="text-right">ราคาทุน/หน่วย</th><th class="text-center">จำนวนที่จะสั่ง</th><th class="text-right">รวม</th>' +
       '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
-      '<div class="vendor-selection"><button type="button" class="btn btn-ghost" onclick="selectVendorItems(\''+escJs(g.vendorId)+'\',true)">เลือกทั้งหมดของผู้จำหน่ายนี้</button><button type="button" class="btn btn-ghost" onclick="selectVendorItems(\''+escJs(g.vendorId)+'\',false)">ล้างการเลือก</button></div>'+
+      '<div class="vendor-selection"><button type="button" class="btn btn-ghost" onclick="selectVendorItems(\''+escJs(g.vendorId)+'\',true)">เลือกเฉพาะหน้านี้</button><button type="button" class="btn btn-ghost" onclick="selectVendorItems(\''+escJs(g.vendorId)+'\',false)">ล้างเฉพาะหน้านี้</button></div>'+
       '<div class="vendor-foot">' +
-        '<div class="sum">เลือกแล้ว <b id="vcount_' + escHtml(g.vendorId) + '">' + countVendorChecked(g) + '</b> รายการ &nbsp;|&nbsp; รวม <b id="vtotal_' + escHtml(g.vendorId) + '">฿ ' + vendorSelectedTotal.toLocaleString('th-TH', {maximumFractionDigits:2}) + '</b></div>' +
-        '<button class="btn btn-primary" onclick="openConfirmModal(\'' + escJs(g.vendorId) + '\')" ' + (countVendorChecked(g) === 0 ? 'disabled' : '') + ' id="btnCreatePO_' + escHtml(g.vendorId) + '">📝 สร้างใบสั่งซื้อ</button>' +
+        '<div class="sum">เลือกแล้ว <b id="vcount_' + escHtml(g.vendorId) + '">' + selected.length + '</b> รายการ <span id="hidden_'+escHtml(g.vendorId)+'">'+(hidden?'(นอกหน้านี้ '+hidden+')':'')+'</span> · รวม <b id="vtotal_' + escHtml(g.vendorId) + '">฿ ' + vendorSelectedTotal.toLocaleString('th-TH', {maximumFractionDigits:2}) + '</b></div>' +
+        '<button class="btn btn-primary" onclick="openConfirmModal(\'' + escJs(g.vendorId) + '\')" ' + (selected.length === 0 ? 'disabled' : '') + ' id="btnCreatePO_' + escHtml(g.vendorId) + '">📝 สร้างใบสั่งซื้อ</button>' +
       '</div>' +
     '</div>';
-  }
-
-  function countVendorChecked(g) {
-    return g.items.filter(function(p) { return checkedState[p.productCode] !== false; }).length;
-  }
-
-  function computeVendorTotal(g) {
-    return g.items.reduce(function(sum, p) {
-      if (checkedState[p.productCode] === false) return sum;
-      var qty = qtyState[p.productCode] != null ? qtyState[p.productCode] : p.suggestedQty;
-      return sum + (Number.isFinite(Number(qty))&&Number(qty)>=1?Number(qty)*(p.costPrice||0):0);
-    }, 0);
   }
 
   function findGroupByVendor(vid) {
@@ -633,6 +715,7 @@
 
   function onItemCheck(productCode, isChecked) {
     checkedState[productCode] = isChecked;
+    if(!isChecked&&document.getElementById('poScope').value==='selected'){renderCreateTab(purchasePage);return;}
     refreshVendorFooter(productCode);
     updateStatCards();
   }
@@ -659,12 +742,16 @@
     if (!item || !item.vendorId) return;
     var g = findGroupByVendor(item.vendorId);
     if (!g) return;
+    const {selected,total}=purchaseSelection(g.items);
+    const hidden=selected.length-purchaseVisible.filter(p=>p.vendorId===item.vendorId&&isPurchaseSelected(p)).length;
+    const hiddenEl=document.getElementById('hidden_'+item.vendorId);
+    if(hiddenEl)hiddenEl.textContent=hidden?'(นอกหน้านี้ '+hidden+')':'';
     var countEl = document.getElementById('vcount_' + item.vendorId);
     var totalEl = document.getElementById('vtotal_' + item.vendorId);
     var btnEl   = document.getElementById('btnCreatePO_' + item.vendorId);
-    if (countEl) countEl.innerText = countVendorChecked(g);
-    if (totalEl) totalEl.innerText = '฿ ' + computeVendorTotal(g).toLocaleString('th-TH', {maximumFractionDigits:2});
-    if (btnEl)   btnEl.disabled = countVendorChecked(g) === 0;
+    if (countEl) countEl.innerText = selected.length;
+    if (totalEl) totalEl.innerText = '฿ ' + total.toLocaleString('th-TH', {maximumFractionDigits:2});
+    if (btnEl)   btnEl.disabled = selected.length === 0;
   }
 
   // ==========================================
@@ -672,18 +759,23 @@
   // ==========================================
   function validPoQuantities(items){
     var invalid=items.find(function(p){var value=qtyState[p.productCode]!=null?qtyState[p.productCode]:p.suggestedQty;return String(value).trim()===''||!Number.isFinite(Number(value))||Number(value)<1;});
-    if(!invalid)return true;var value=qtyState[invalid.productCode]!=null?qtyState[invalid.productCode]:invalid.suggestedQty;onQtyChange(invalid.productCode,value);var field=document.getElementById('poQty_'+invalid.productCode);if(field){field.focus();field.reportValidity();}toast('กรุณาแก้จำนวนสินค้าที่ไม่ถูกต้องก่อนยืนยัน','warn');return false;
+    if(!invalid)return true;var value=qtyState[invalid.productCode]!=null?qtyState[invalid.productCode]:invalid.suggestedQty;onQtyChange(invalid.productCode,value);var field=document.getElementById('poQty_'+invalid.productCode);if(field){field.focus();field.reportValidity();}toast('กรุณาแก้จำนวนสินค้าที่ไม่ถูกต้องก่อนยืนยัน · '+escHtml(invalid.productCode),'warn');return false;
   }
-  function selectVendorItems(vendorId,selected){var g=findGroupByVendor(vendorId);if(!g)return;g.items.forEach(function(p){checkedState[p.productCode]=selected;});renderCreateTab();updateStatCards();}
+  function selectVendorItems(vendorId,selected){
+    purchaseVisible.filter(p=>p.vendorId===vendorId).forEach(p=>{checkedState[p.productCode]=selected;});
+    renderCreateTab(purchasePage);
+  }
   function openConfirmModal(vendorId,discard) {
     if(!discard&&syyUnknownWrites.savePurchaseOrder&&syyGuardDraft(function(){openConfirmModal(vendorId,true);},'orders'))return;
     var g = findGroupByVendor(vendorId);
     if (!g) return;
-    var selectedItems = g.items.filter(function(p) { return checkedState[p.productCode] !== false; });
+    var selectedItems = g.items.filter(function(p) { return isPurchaseSelected(p); });
     if (!selectedItems.length) { toast('กรุณาเลือกสินค้าอย่างน้อย 1 รายการ','warn'); return; }
     if(!validPoQuantities(selectedItems))return;
 
-    pendingConfirmVendor = g;
+    if(selectedItems.length>200){toast('เลือกได้สูงสุด 200 รายการต่อใบ','warn');return;}
+    // Freeze the exact lines reviewed, including selections outside this page.
+    pendingConfirmVendor = {...g,items:selectedItems.map(p=>({...p,reviewQty:qtyState[p.productCode]??p.suggestedQty}))};
 
     document.getElementById('confirmVendorName').innerText = g.vendorName;
     var metaParts = [];
@@ -699,7 +791,8 @@
       var qty = qtyState[p.productCode] != null ? qtyState[p.productCode] : p.suggestedQty;
       var lineTotal = qty * (p.costPrice || 0);
       total += lineTotal;
-      return '<tr><td>' + escHtml(p.productName) + '</td><td class="text-center">' + qty + '</td>' +
+      const warning=pendingProductCodes[p.productCode]?' <strong class="badge badge-warn">มีใบสั่งซื้อค้าง</strong>':'';
+      return '<tr><td>' + escHtml(p.productName) + ' · '+escHtml(p.productCode)+warning+'</td><td class="text-center">' + qty + '</td>' +
         '<td class="text-right">฿ ' + (p.costPrice||0).toLocaleString('th-TH',{maximumFractionDigits:2}) + '</td>' +
         '<td class="text-right">฿ ' + lineTotal.toLocaleString('th-TH',{maximumFractionDigits:2}) + '</td></tr>';
     }).join('');
@@ -723,22 +816,34 @@
     pendingConfirmVendor = null;
   }
 
+  // Suggestions are derived from stock, so only explicit changes belong to a draft.
+  function purchaseDraft(){
+    const checked=Object.create(null);
+    for(const code of Object.keys(checkedState))if(checkedState[code]===true)checked[code]=true;
+    return {checked,qty:qtyState,unknown:!!syyUnknownWrites.savePurchaseOrder};
+  }
+  function finishPurchasedLines(items){
+    for(const item of items){
+      delete checkedState[item.productCode];
+      delete qtyState[item.productCode];
+    }
+    // A submission covers one vendor. Keep edits from all other vendors recoverable.
+    delete syyUnknownWrites.savePurchaseOrder;
+    if(Object.keys(checkedState).some(code=>checkedState[code])||Object.keys(qtyState).length){
+      syyDraftFlush();
+    }else syyDraftClean('orders');
+  }
+
   function submitCreateOrder() {
     if (!pendingConfirmVendor||document.getElementById('btnConfirmSave').disabled||syyLockUnknownWrite('savePurchaseOrder')) return;
     var orderDate=syyReadDateInput(document.getElementById('confirmOrderDate'),true);
     if(!orderDate)return;
-    var g = pendingConfirmVendor;
-    var selectedItems = g.items.filter(function(p) { return checkedState[p.productCode] !== false; });
-
-    if(!selectedItems.length||!validPoQuantities(selectedItems))return;
-    var items = selectedItems.map(function(p) {
-      return {
-        productCode: p.productCode,
-        productName: p.productName,
-        qty: qtyState[p.productCode] != null ? qtyState[p.productCode] : p.suggestedQty,
-        costPrice: p.costPrice || 0
-      };
-    });
+    const g = pendingConfirmVendor;
+    const items=g.items.map(p=>({
+      productCode:p.productCode,productName:p.productName,
+      qty:Number(p.reviewQty??qtyState[p.productCode]??p.suggestedQty),costPrice:p.costPrice||0
+    }));
+    if(!items.length||items.some(item=>!Number.isFinite(Number(item.qty))||item.qty<1))return;
 
     var payload = {
       vendorId : g.vendorId,
@@ -770,9 +875,10 @@
         alertEl.style.display = 'block';
         if (res.success) {
           pendingOrderRequest=null;syyLocalRemove('request','purchase-order');
-          syyDraftClean('orders');syyModalBaselines.confirmModal=JSON.stringify(syyReadFields('#confirmModal'));
+          finishPurchasedLines(items);
+          syyModalBaselines.confirmModal=JSON.stringify(syyReadFields('#confirmModal'));
           if(res.replayed&&!res.po){
-            lastCreatedOrderForExport=null;btn.style.display='none';
+            lastCreatedOrderForExport=null;btn.style.display='none';renderCreateTab(purchasePage);
             document.getElementById('btnConfirmClose').textContent='ปิด';
             alertEl.className='modal-alert error';alertEl.textContent=res.refreshWarning||'เลขใบสั่งซื้อเดิม '+res.id+' กรุณาตรวจทะเบียน';return;
           }
@@ -784,7 +890,7 @@
           lastCreatedOrderForExport = {
             poId: res.id, vendorName: g.vendorName, vendorContact: g.vendorContact,
             vendorPhone: g.vendorPhone, vendorEmail: g.vendorEmail, orderDate: payload.orderDate,
-            note: payload.note, items: items, totalQty: totalQty, totalAmount: totalAmount
+            note: payload.note, items: items, totalQty: totalQty, totalAmount: totalAmount, status:'Pending'
           };
 
           // ★ บันทึกสำเร็จแล้ว — ซ่อนปุ่มบันทึก, โชว์ปุ่ม Export ให้กดเอง (กันปัญหา auto-download พังใน iframe),
@@ -831,6 +937,7 @@
 
   function purchaseHistoryRows(){
     return purchaseOrders.filter(function(po){
+      if(purchaseReceiving)return ['Pending','Ordered','PartiallyReceived'].includes(po.status);
       return historyStatusFilter==='all'||po.status===historyStatusFilter;
     }).map(function(po){return Object.assign({},po,{itemCount:(po.items||[]).length});});
   }
@@ -858,7 +965,7 @@
     }
 
     const matches=list;
-    if(documentPager)list=documentPager.window(list,historyStatusFilter+JSON.stringify(XLF.snapshot('orders')));
+    if(documentPager)list=documentPager.window(list,(purchaseReceiving?"receive":historyStatusFilter)+JSON.stringify(XLF.snapshot('orders')));
     syyListGrid(tbody,{key:'orders',columns:purchaseColumns.map(c=>c.col==='status'?
       {...c,value:r=>STATUS_LABELS[r.status]||r.status}:c),all:purchaseOrders,filtered:matches,page:list,
       scope:'ทั้งหมดในช่วงที่เลือก',pager:documentPager,open:r=>openDetailModal(r.poId)});
@@ -908,11 +1015,18 @@
     }).join(''));syyTableCards(tbody);
   }
 
-  function onStatusChange(poId, selectEl) {
+  async function onStatusChange(poId, selectEl) {
     var newStatus = selectEl.value;
     selectEl.className = 'status-select status-' + newStatus;
     selectEl.disabled = true;
 
+    const previous=purchaseOrders.find(po=>po.poId===poId)?.status;
+    if(!previous||!await swyConfirm({title:'เปลี่ยนสถานะใบสั่งซื้อ',html:escHtml(poId)+' · '+escHtml(STATUS_LABELS[newStatus]),danger:newStatus==='Cancelled'})){
+      selectEl.value=previous;
+      selectEl.className='status-select status-'+previous;
+      selectEl.disabled=false;
+      return;
+    }
     callApi('updatePurchaseOrderStatus', [poId, newStatus], function(res) {
         selectEl.disabled = false;
         if (res.success) {
@@ -1247,12 +1361,12 @@ function refreshPurchaseOrder(id){callApi('getPurchaseOrderPageData',[{poId:id}]
 </script>
 <script>
 syyOnReady(function(){syyDraftRegister('orders',{
- capture:function(){return {checked:checkedState,qty:qtyState,unknown:!!syyUnknownWrites.savePurchaseOrder};},
- restore:function(d){if(!d||!d.checked||!d.qty)return;checkedState=d.checked;qtyState=d.qty;renderCreateTab();updateStatCards();if(d.unknown){syyUnknownWrites.savePurchaseOrder=true;syyLockUnknownWrite('savePurchaseOrder');}}
+ capture:purchaseDraft,
+ restore:function(d){if(!d||!d.checked||!d.qty)return;checkedState=Object.assign(Object.create(null),d.checked);qtyState=Object.assign(Object.create(null),d.qty);renderCreateTab();updateStatCards();if(d.unknown){syyUnknownWrites.savePurchaseOrder=true;syyLockUnknownWrite('savePurchaseOrder');}}
 });});
 </script>
 <script>
-syyOnReady(function(){syyViewRegister('orders',function(){return {status:historyStatusFilter,tab:document.getElementById('tabHistory').classList.contains('active')?'history':'create',scroll:window.scrollY};},function(v){historyStatusFilter=v.status||'all';renderHistoryTab();switchTab(v.tab==='history'?'history':'create');requestAnimationFrame(function(){window.scrollTo(0,v.scroll||0);});});});
+syyOnReady(function(){syyViewRegister('orders',function(){return {status:historyStatusFilter,tab:purchaseReceiving?'receive':document.getElementById('tabHistory').classList.contains('active')?'history':'create',scroll:window.scrollY};},function(v){historyStatusFilter=v.status||'all';switchTab(v.tab==='receive'?'receive':v.tab==='history'?'history':'create');requestAnimationFrame(function(){window.scrollTo(0,v.scroll||0);});});});
 </script>
 </body>
 </html>

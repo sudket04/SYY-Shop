@@ -398,7 +398,7 @@
 
   <div class="card">
     <div class="card-toolbar">
-      <span class="record-count" id="recordCount" role="status">กำลังโหลด...</span>
+      <span class="record-count" id="recordCount" role="status"></span>
     </div>
     <div class="xlf-filter-summary" id="xlfSummary">
       <span id="xlfSummaryText"></span>
@@ -427,7 +427,7 @@
           </tr>
         </thead>
         <tbody id="userBody">
-          <tr class="empty-row"><td colspan="7">⏳ กำลังโหลดข้อมูล...</td></tr>
+          <tr class="empty-row"><td colspan="7"></td></tr>
         </tbody>
       </table>
     </div>
@@ -770,11 +770,11 @@ function loadTable(afterMutation) {
   var tbody = document.getElementById('userBody');
   if(!usersLoaded)tbody.innerHTML=skeletonRows(tbody,5);
   var count=document.getElementById('recordCount');
-  count.textContent='กำลังโหลด...';
+  tbody.setAttribute('aria-busy','true');
 
   readUsers(function(data) {
     if(generation!==usersGeneration)return;
-    usersLoading=false;
+    usersLoading=false;tbody.removeAttribute('aria-busy');
     if(!Array.isArray(data)){failed({code:'READ_FAILED',message:'รูปแบบข้อมูลบัญชีผู้ใช้ไม่ถูกต้อง'});return;}
     usersCache = data;usersLoaded=true;
     renderUserRows();
@@ -782,7 +782,7 @@ function loadTable(afterMutation) {
   },failed);
   function failed(err){
     if(generation!==usersGeneration)return;
-    usersLoading=false;
+    usersLoading=false;tbody.removeAttribute('aria-busy');
     if(err&&err.__authError){
       usersLoaded=false;usersCache=[];tbody.replaceChildren();
       count.textContent='เซสชันหมดอายุ ';var login=document.createElement('a');

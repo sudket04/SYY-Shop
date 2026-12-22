@@ -419,4 +419,8 @@ th.xlf-th{position:sticky;padding-right:40px !important}
   .syy-data-status{padding-left:12px}
 }
 @media print{.syy-data-status,.syy-print-probe{display:none!important}}
+
+.syy-data-status:empty{display:none}
+button.is-loading:before{content:"";display:inline-block;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .75s linear infinite;margin-right:6px}
+@media(prefers-reduced-motion:reduce){.sk,button.is-loading:before{animation:none}}
 </style>

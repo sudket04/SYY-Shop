@@ -18,7 +18,7 @@ function setup() {
   let sequence = 0; const authDocs = new Map(),props={};
   const c = vm.createContext({
     console:{error(){},log(){}},
-    CacheService:{getScriptCache:()=>({get:key=>cache.get(key)||null,put:(key,value)=>cache.set(key,value),remove:key=>cache.delete(key)})},
+    CacheService:{getScriptCache:()=>({get:key=>cache.get(key)||null,putAll:values=>Object.entries(values).forEach(([key,value])=>cache.set(key,value)),put:(key,value)=>cache.set(key,value),remove:key=>cache.delete(key)})},
     PropertiesService:{getScriptProperties:()=>({getProperty:key=>props[key]||null,setProperty:(key,value)=>props[key]=value,setProperties:values=>Object.assign(props,values)})},
     LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}}),getUserLock:()=>({tryLock:()=>true,releaseLock(){}})},
     Utilities:{newBlob:v=>({getBytes:()=>Array.from(Buffer.from(v,'utf8'))}),base64Encode:v=>Buffer.from(v).toString('base64'),DigestAlgorithm:{SHA_256:'sha256'},computeDigest:(_,value)=>Array.from(require('node:crypto').createHash('sha256').update(String(value)).digest()),getUuid:()=> 'dummy-'+(++sequence),formatDate:()=> '2026-10-11'},
@@ -33,6 +33,7 @@ function setup() {
     MailApp:{sendEmail(...args){mail.push(args);}}
   });
   sources.forEach(source=>vm.runInContext(source,c));
+  c.gatewayFunctions_();
   c.logActivity_=(...args)=>logs.push(args);
   c.logActivityV2_=(...args)=>logs.push(args);
   c.updateUserFields_=(id,data)=>{writes.push({id,data:plain(data)});if(authDocs.has(id))Object.assign(authDocs.get(id),data);return true;};
@@ -80,7 +81,7 @@ test('all V1 operations retain names, private dispatch, response and existing ro
   const expected={viewer: ['getProductById','getProductCatalogPage','getProductCatalogFacets','getProductImageBatch','getProductImageCatalog','getAllProducts','getAllMasterDropdowns','getBrands','getCategories','getVendorsFull','getCustomersFull',
     'getZonesFull','getCarsFull','getPurchaseOrderPageData','getTaxInvoicePageData','getTaxInvoiceListData','getQuotationPageData',
     'getQuotationListData','getStockMovements','getStockMovementPage','getDashboardBootstrap','getDashboardDelta','saveTaxInvoice','saveQuotation',
-    'updateQuotationStatus','getHomeScreen','authGetMyProfile','authChangePassword','authLogout'],
+    'updateQuotationStatus','getPageTickets','getThaiAddressData','getHomeScreen','authGetMyProfile','authChangePassword','authLogout'],
     staff:['saveBrand','saveCategory','saveVendor','saveCustomer','saveZone','saveCar','saveProduct','uploadProductImage',
     'deleteProductImage','setPrimaryProductImage','moveProductImage','commitProductImageDraft','generateProductBarcode',
     'saveMasterData','savePurchaseOrder','receiveGoods','updatePurchaseOrderStatus','issueStock','getStockMovementDetail','getStockIssueCorrectionHistory','markQuotationStockIssued'],

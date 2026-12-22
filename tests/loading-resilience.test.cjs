@@ -51,10 +51,10 @@ test('a busy cache producer is a bounded retryable response with no duplicate sc
 });
 
 function transportFixture(parent,token='fixture-token'){
- const vm=require('node:vm'),fs=require('node:fs'),source=fs.readFileSync('Shared.html','utf8');let now=0;const timers=[],calls=[],results=[],failures=[];
+ const vm=require('node:vm'),fs=require('node:fs'),source=fs.readFileSync('DataService.html','utf8');let now=0;const timers=[],calls=[],results=[],failures=[];
  const c={window:null,AUTH_TOKEN:token,navigator:{userAgent:'fixture'},Map,JSON,Math,Number,Array,Date:{now:()=>now},syyUxBusy:0,syyUxLoaded:0,syyUxStatus(){},syyWriteButtons:{},syyUnknownWrites:{},syyLockUnknownWrite(){},syyDraftFlush(){},syyErrorMessage:e=>e.message,syyShowSessionExpired(){},syyPostParent(){},document:{querySelectorAll:()=>[]},
  setTimeout(fn,ms){const t={fn,at:now+ms};timers.push(t);return t;},clearTimeout(t){if(t)t.cancelled=true;},google:{script:{run:{withSuccessHandler(ok){return {withFailureHandler(fail){return {apiGateway(token,fn,args,ua,metadata){calls.push({token,fn,args,metadata,ok,fail});}};}};}}}}};
- c.window=c;c.parent=parent||c;vm.createContext(c);vm.runInContext(source.slice(source.indexOf('/* One pool per same-origin'),source.indexOf('// Fetch only requested pages')),c);
+ c.window=c;c.parent=parent||c;vm.createContext(c);vm.runInContext(source.slice(source.indexOf('/* One pool per same-origin'),source.indexOf('// Bounded business-data cache.')),c);
  return {c,calls,results,failures,read(fn='getBrands',args=[],options,metadata){c.syyCallApiRaw(fn,args,x=>results.push(x),e=>failures.push(e),metadata,options);},tick(ms){now+=ms;let due;while((due=timers.find(t=>!t.cancelled&&t.at<=now))){due.cancelled=true;due.fn();}}};
 }
 
@@ -134,4 +134,91 @@ test('staged Dashboard keeps the 10000-product read volume and adds only one aut
  const before=sample(false),after=sample(true);assert.equal(after.counts.products,10000);assert.equal(after.counts.products,before.counts.products);assert.equal(after.counts.history,before.counts.history);assert.equal(after.counts.auth,before.counts.auth+1);
  const total=x=>Object.values(x.counts).reduce((a,b)=>a+b,0);const ratio=total(after)/total(before);assert(ratio<1.01);
  require('node:fs').mkdirSync('test-results',{recursive:true});require('node:fs').writeFileSync('test-results/loading-read-budget.json',JSON.stringify({fixtureOnly:true,excludes:'empty-query minimums, index reads, billing, production timing',before,after,ratio,productionWrites:0},null,2));
+});
+
+test('a bundled login response has one-use route tickets and no session in menu URLs',()=>{
+ const s=authenticated(),c=s.c;
+ c.HtmlService={XFrameOptionsMode:{ALLOWALL:1},createTemplateFromFile(name){
+   return {evaluate(){const html=evaluateTemplate(name+'.html',this);return {setTitle(){return this},setXFrameOptionsMode(){return this},getContent:()=>html};}};
+ }};
+ const session={token:s.token,profile:c.getSession_(s.token)},before=s.commits.length;
+ const result=c.loginResponse_(session,true,'ok');
+ assert.ok(result.homeHtml.includes('id="homeScreen"'));
+ assert.doesNotMatch(result.homeHtml,/data-src="[^"]*token=/);
+ assert.equal(c.loginResponse_(session,false,'ok').homeHtml,undefined);
+ const tickets=c.apiGateway(s.token,'getPageTickets',[]);
+ assert.equal(Object.keys(tickets).length,13);
+ assert.equal(c.redeemPageTicket_(tickets.products,'orders'),'');
+ assert.equal(c.redeemPageTicket_(tickets.products,'products'),s.token);
+ assert.equal(c.redeemPageTicket_(tickets.products,'products'),'');
+ const key='nav_'+tickets.orders;
+ s.cache.set(key,JSON.stringify({token:s.token,page:'orders',expires:Date.now()-1}));
+ assert.equal(c.redeemPageTicket_(tickets.orders,'orders'),'');
+ const calls=s.calls.length;
+ const unavailable=c.doGet({parameter:{page:'orders',ticket:tickets.orders,channel:'fixture-channel-123456'}}).getContent();
+ assert.match(unavailable,/<meta name="syy-session-state" content="ticket">/);
+ assert.equal(s.calls.length,calls);
+ assert.equal(s.commits.length,before);
+});
+test('address book loads on demand from static data without Firestore business reads',()=>{
+ const s=authenticated(),c=s.c,before=s.calls.length;
+ const data=c.getThaiAddressData_();
+ assert.equal(data.length,77);assert.ok(data.every(p=>p[0]&&p[1].length));
+ assert.equal(s.calls.length,before);
+ const vm=require('node:vm'),source=c.include_('AddressFields').replace(/<\/?script>/g,'');
+ const pool={},ctx={syyReadCoordinator:()=>pool,document:{},callApi(name,args,done){assert.equal(name,'getThaiAddressData');ctx.done=done;}};
+ vm.runInNewContext(source,ctx);let opened=0;
+ ctx.populateProvinceDropdown=()=>{};
+ function show(){if(ctx.syyPrepareAddress('f',show))opened++;}
+ show();show();assert.equal(opened,0);ctx.done(data);assert.equal(opened,1);
+ assert.equal(pool.addresses,data);show();assert.equal(opened,2);
+});
+test('purchase review and submitted lines match explicit selections across filters and 500 rows',()=>{
+ const source=require('node:fs').readFileSync('Purchase_Orders.html','utf8');
+ const section=(from,to)=>source.slice(source.indexOf(from),source.indexOf(to,source.indexOf(from)+1));
+ const elements={},noop=()=>{},el=id=>elements[id]??={value:'',style:{},querySelectorAll:()=>[],setCustomValidity:noop,setAttribute:noop,focus:noop,reportValidity:noop};
+ const ctx={document:{getElementById:el},clearTimeout,lowStockItems:Array.from({length:500},(_,i)=>({productCode:'P'+i,productName:'Part'+i,costPrice:10,vendorId:'V1',vendorName:'Shop',suggestedQty:1})),
+ purchaseCreateLoaded:true,purchaseVisible:[],purchaseFilters:{},purchaseSearchTimer:0,pendingSummary:{pendingCount:0},
+ checkedState:{},qtyState:{},pendingProductCodes:{},syyUnknownWrites:{},syyTableCards:noop,syyLockUnknownWrite:noop,openModal:noop,syySetDateInput:noop,businessDate:noop,escJs:String,esc:String,num:Number,toast:noop,
+ syyDraftFlush:()=>{ctx.draft=plain(ctx.purchaseDraft());},syyDraftClean:()=>{ctx.draft=null;},
+ syyReadDateInput:()=> '2026-10-11',syyLocalSet:noop,syyLocalGet:noop,crypto:{randomUUID:()=> 'fixture'},pendingOrderRequest:null,callApi:(fn,args)=>{ctx.submitted=args[0];}};
+ const body=section('function isPurchaseSelected','function switchTab')+section('function escHtml(str)','function setStatusFilter');
+ require('node:vm').runInNewContext(body,ctx);
+ ctx.renderCreateTab();assert.equal(ctx.purchaseVisible.length,50);assert.equal(ctx.purchaseSelection(ctx.lowStockItems).total,0);
+ assert.deepEqual(Object.keys(ctx.qtyState),[]);
+ ctx.onItemCheck('P0',true);ctx.onQtyChange('P0','3');
+ el('createSearchBar').value='Part499';ctx.renderCreateTab();ctx.selectVendorItems('V1',true);
+ assert.equal(ctx.purchaseVisible.length,1);assert.match(el('poSelected').textContent,/นอกหน้านี้ 1/);
+ assert.equal(ctx.purchaseSelection(ctx.lowStockItems).total,40);
+ ctx.openConfirmModal('V1');assert.equal(el('confirmTotalAmount').innerText,'฿ 40');
+ ctx.qtyState.P0=9;ctx.submitCreateOrder();
+ assert.deepEqual(plain(ctx.submitted.items.map(p=>[p.productCode,p.qty])),[['P0',3],['P499',1]]);
+ ctx.checkedState.OTHER=true;ctx.qtyState.OTHER=6;
+ ctx.finishPurchasedLines(ctx.submitted.items);
+ assert.deepEqual(ctx.draft,{checked:{OTHER:true},qty:{OTHER:6},unknown:false});
+ ctx.finishPurchasedLines([{productCode:'OTHER'}]);assert.equal(ctx.draft,null);
+});
+
+test('purchase page opens the saved receipt view with one history request',()=>{
+ const source=require('node:fs').readFileSync('Purchase_Orders.html','utf8');
+ const noop=()=>{},requests=[],ctx={
+  purchasePageLoaded:false,purchaseHistoryLoaded:false,purchaseLoadingSection:'',purchaseLoadSequence:0,
+  syyReadFresh:false,syyLocalGet:(kind,key)=>kind==='screen'&&key==='orders'?{tab:'receive'}:null,
+  syyDataStarted:()=>0,documentPager:null,document:{getElementById:()=>({classList:{contains:()=>false,add:noop}})},
+  callApi:(name,args)=>requests.push([name,plain(args[0])])
+ };
+ require('node:vm').runInNewContext(source.slice(source.indexOf('function loadAll(force'),source.indexOf('function rebuildPendingProductCodes')),ctx);
+ ctx.loadAll();assert.deepEqual(requests,[['getPurchaseOrderPageData',{section:'history',force:false}]]);
+});
+
+test('stock history loads another batch only when a filtered page is incomplete',()=>{
+ const source=require('node:fs').readFileSync('StockIssue.html','utf8');
+ let reads=0,regroups=0;
+ const ctx={mvPage:{busy:false,complete:false},mvViewSize:50,movementSearching:()=>true,
+  filteredMovementBills(){regroups++;return {length:3};},loadMovementPage(){reads++;ctx.mvPage.busy=true;}};
+ require('node:vm').runInNewContext(source.slice(source.indexOf('function fillMovementPage('),source.indexOf('function searchMovements(')),ctx);
+ ctx.fillMovementPage(50);assert.equal(reads,0);assert.equal(regroups,0);
+ ctx.fillMovementPage(49);ctx.fillMovementPage(49);assert.equal(reads,1);assert.equal(regroups,0);
+ ctx.mvPage.busy=false;ctx.fillMovementPage();assert.equal(reads,2);assert.equal(regroups,1);
+ ctx.mvPage={busy:false,complete:true};ctx.fillMovementPage();assert.equal(reads,2);assert.equal(regroups,1);
 });

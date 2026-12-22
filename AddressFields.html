@@ -1,0 +1,118 @@
+<script>
+// Static province data is shared only inside the current app shell.
+// Wait for the reference list before opening a form with cascading selects.
+var THAI_ADDRESS_DATA, syyAddressIntent;
+function syyPrepareAddress(prefix, resume){
+  if(THAI_ADDRESS_DATA)return true;
+  var pool=syyReadCoordinator();
+  if(pool.addresses){
+    THAI_ADDRESS_DATA=pool.addresses;
+    populateProvinceDropdown(prefix);
+    return true;
+  }
+  if(syyAddressIntent){syyAddressIntent=resume;return false;}
+  syyAddressIntent=resume;
+  var button=document.activeElement;
+  if(button&&button.tagName==='BUTTON')button.setAttribute('aria-busy','true');
+  function finish(rows){
+    var next=syyAddressIntent;syyAddressIntent=null;
+    if(button)button.removeAttribute('aria-busy');
+    if(!Array.isArray(rows)||!rows.length||!Array.isArray(rows[0])){
+      toast('โหลดข้อมูลที่อยู่ไม่สำเร็จ กรุณาลองอีกครั้ง','err');return;
+    }
+    pool.addresses=rows;
+    if(next)next();
+  }
+  callApi('getThaiAddressData',[],finish,function(){finish(null);},{loadingManaged:true});
+  return false;
+}
+function syyContactMatches(query,it,fields){
+  var text=fields.concat([it.id,it.Tax_ID,it.Branch,it.Phone,String(it.Phone||'').replace(/\D/g,''),it.Address,it.Postal_Code]).join(' ').toLowerCase();
+  return query.split(/\s+/).every(function(term){return text.includes(term);});
+}
+  function populateProvinceDropdown(prefix){
+    var sel=document.getElementById(prefix+'Province');
+    if(!sel) return;
+    if(typeof THAI_ADDRESS_DATA==='undefined' || !THAI_ADDRESS_DATA.length){
+      sel.innerHTML='<option value="">-- ไม่พบข้อมูลจังหวัด (โหลดไม่สำเร็จ) --</option>';
+      return;
+    }
+    var current=sel.value;
+    sel.innerHTML='<option value="">-- เลือกจังหวัด --</option>'+
+      THAI_ADDRESS_DATA.map(function(p){ return '<option value="'+esc(p[0])+'">'+esc(p[0])+'</option>'; }).join('');
+    if(current) sel.value=current;
+  }
+
+  function onProvinceChange(prefix){
+    var provinceName=document.getElementById(prefix+'Province').value;
+    var districtSel=document.getElementById(prefix+'District');
+    var subdistrictSel=document.getElementById(prefix+'Subdistrict');
+    var postalInput=document.getElementById(prefix+'PostalCode');
+
+    districtSel.innerHTML='<option value="">-- เลือกอำเภอ --</option>';
+    subdistrictSel.innerHTML='<option value="">-- เลือกอำเภอก่อน --</option>';
+    postalInput.value='';
+    districtSel.disabled=true;
+    subdistrictSel.disabled=true;
+
+    if(typeof THAI_ADDRESS_DATA==='undefined') return;
+    var province=THAI_ADDRESS_DATA.find(function(p){ return p[0]===provinceName; });
+    if(!province){ districtSel.innerHTML='<option value="">-- เลือกจังหวัดก่อน --</option>'; return; }
+
+    var amphures=province[1].slice().sort(function(a,b){ return a[0].localeCompare(b[0],'th'); });
+    districtSel.innerHTML='<option value="">-- เลือกอำเภอ --</option>'+
+      amphures.map(function(a){ return '<option value="'+esc(a[0])+'">'+esc(a[0])+'</option>'; }).join('');
+    districtSel.disabled=false;
+  }
+
+  function onDistrictChange(prefix){
+    var provinceName=document.getElementById(prefix+'Province').value;
+    var districtName=document.getElementById(prefix+'District').value;
+    var subdistrictSel=document.getElementById(prefix+'Subdistrict');
+    var postalInput=document.getElementById(prefix+'PostalCode');
+
+    subdistrictSel.innerHTML='<option value="">-- เลือกตำบล --</option>';
+    postalInput.value='';
+    subdistrictSel.disabled=true;
+
+    if(typeof THAI_ADDRESS_DATA==='undefined') return;
+    var province=THAI_ADDRESS_DATA.find(function(p){ return p[0]===provinceName; });
+    if(!province) return;
+    var amphure=province[1].find(function(a){ return a[0]===districtName; });
+    if(!amphure){ subdistrictSel.innerHTML='<option value="">-- เลือกอำเภอก่อน --</option>'; return; }
+
+    var tambons=amphure[1].slice().sort(function(a,b){ return a[0].localeCompare(b[0],'th'); });
+    subdistrictSel.innerHTML='<option value="">-- เลือกตำบล --</option>'+
+      tambons.map(function(t){ return '<option value="'+esc(t[0])+'" data-zip="'+t[1]+'">'+esc(t[0])+'</option>'; }).join('');
+    subdistrictSel.disabled=false;
+  }
+
+  function onSubdistrictChange(prefix){
+    var sel=document.getElementById(prefix+'Subdistrict');
+    var postalInput=document.getElementById(prefix+'PostalCode');
+    var opt=sel.options[sel.selectedIndex];
+    postalInput.value=(opt && opt.dataset.zip) ? opt.dataset.zip : '';
+  }
+
+  function setAddressDropdowns(prefix, provinceVal, districtVal, subdistrictVal, postalVal){
+    var provinceSel=document.getElementById(prefix+'Province');
+    provinceSel.value=provinceVal||'';
+    onProvinceChange(prefix);
+
+    if(districtVal){
+      var districtSel=document.getElementById(prefix+'District');
+      districtSel.value=districtVal;
+      onDistrictChange(prefix);
+
+      if(subdistrictVal){
+        var subdistrictSel=document.getElementById(prefix+'Subdistrict');
+        subdistrictSel.value=subdistrictVal;
+        onSubdistrictChange(prefix);
+      }
+    }
+    if(postalVal && !document.getElementById(prefix+'PostalCode').value){
+      document.getElementById(prefix+'PostalCode').value=postalVal;
+    }
+  }
+
+</script>

@@ -5,7 +5,7 @@
   <meta name="syy-frame-channel" content="<?= typeof frameChannel === 'undefined' ? '' : frameChannel ?>">
 <meta name="syy-parent-origin" content="<?= typeof frameParentOrigin === 'string' ? frameParentOrigin : '' ?>">
 <?!= include_('UiBootstrap'); ?>
-  <meta name="syy-session-state" content="<?= typeof connectionUnavailable !== 'undefined' && connectionUnavailable ? 'unavailable' : typeof embeddedSessionExpired !== 'undefined' && embeddedSessionExpired ? 'expired' : '' ?>">
+  <meta name="syy-session-state" content="<?= typeof ticketUnavailable !== 'undefined' && ticketUnavailable ? 'ticket' : typeof connectionUnavailable !== 'undefined' && connectionUnavailable ? 'unavailable' : typeof embeddedSessionExpired !== 'undefined' && embeddedSessionExpired ? 'expired' : '' ?>">
   <base target="_top">
   <style>
     * { box-sizing: border-box; }
@@ -226,7 +226,7 @@
   var openingGeneration = 0;
 
   // Successful authentication can enter the application immediately.
-  function showLoginSuccessThenRedirect(token){redirectToHome(token);}
+  function showLoginSuccessThenRedirect(token,html){redirectToHome(token,html);}
 
   // ★ NEW: escape ก่อนใส่ innerHTML กัน XSS (defense in depth)
   function escHtml(str) {
@@ -245,7 +245,7 @@
     });
   }
 
-  function redirectToHome(token){
+  function redirectToHome(token,homeHtml){
     showView('viewOpening');
     var generation=++openingGeneration, settled=false;
     var status=document.getElementById('openingStatus'), retry=document.getElementById('openingRetry');
@@ -255,7 +255,11 @@
     pendingPassword='';pendingTempToken='';
     var timer=setTimeout(openingFailed,15000);
     function finish(){if(settled||generation!==openingGeneration)return false;settled=true;clearTimeout(timer);return true;}
-    google.script.run.withSuccessHandler(function(html){
+    if(homeHtml)return installHome(homeHtml);
+    google.script.run.withSuccessHandler(installHome).withFailureHandler(openingFailed)
+      .apiGateway(token,'getHomeScreen',[],navigator.userAgent);
+
+    function installHome(html){
       if(settled||generation!==openingGeneration)return;
       if(typeof html!=='string'){openingFailed(html);return;}
       var app=new DOMParser().parseFromString(html,'text/html');
@@ -268,7 +272,7 @@
       document.title='SYY Shop Control';
       document.body.dataset.loginEntry='true';
       try {
-        if(google.script.history)google.script.history.replace({syyPage:'home'},{page:'home',token:token,ua:navigator.userAgent},'view=home');
+        if(google.script.history)google.script.history.replace({syyPage:'home'},{page:'home'},'view=home');
       } catch (ignored) {}
       document.querySelectorAll('script').forEach(function(inert){
         var script=document.createElement('script');
@@ -276,7 +280,7 @@
         script.textContent=inert.textContent;
         inert.replaceWith(script);
       });
-    }).withFailureHandler(openingFailed).apiGateway(token,'getHomeScreen',[],navigator.userAgent);
+    }
 
     function openingFailed(result){
       if(!finish())return;
@@ -326,7 +330,7 @@
         btn.disabled  = false;
         btn.innerText = 'เข้าสู่ระบบ';
 
-        if (res.success) { showLoginSuccessThenRedirect(res.token); return; }
+        if (res.success) { showLoginSuccessThenRedirect(res.token,res.homeHtml); return; }
         if (res.needPasswordChange) {
           pendingTempToken = res.tempToken;
           showView('viewForcePassword');
@@ -347,7 +351,7 @@
         alertEl.className = 'alert error show';
         alertEl.innerText = 'เกิดข้อผิดพลาด: ' + (err&&err.message||'การเชื่อมต่อขัดข้อง กรุณาลองใหม่');
       })
-      .authLogin(username, password, undefined, navigator.userAgent);
+      .authLogin(username, password, undefined, navigator.userAgent,true);
   }
 
   function doLoginWithOtp(e) {
@@ -365,7 +369,7 @@
         btn.disabled  = false;
         btn.innerText = 'ยืนยัน';
 
-if (res.success) { showLoginSuccessThenRedirect(res.token); return; }
+if (res.success) { showLoginSuccessThenRedirect(res.token,res.homeHtml); return; }
         if (res.needPasswordChange) {
           pendingTempToken = res.tempToken;
           showView('viewForcePassword');
@@ -382,7 +386,7 @@ if (res.success) { showLoginSuccessThenRedirect(res.token); return; }
         alertEl.className = 'alert error show';
         alertEl.innerText = 'เกิดข้อผิดพลาด: ' + (err&&err.message||'การเชื่อมต่อขัดข้อง กรุณาลองใหม่');
       })
-      .authLogin(pendingUsername, pendingPassword, otp, navigator.userAgent);
+      .authLogin(pendingUsername, pendingPassword, otp, navigator.userAgent,true);
   }
 
   function doForgotPassword(e) {
@@ -441,7 +445,7 @@ if (res.success) { showLoginSuccessThenRedirect(res.token); return; }
         btn.innerText = 'ตั้งรหัสผ่านใหม่และเข้าสู่ระบบ';
 
         if (res.success) {
-          showLoginSuccessThenRedirect(res.token);
+          showLoginSuccessThenRedirect(res.token,res.homeHtml);
           return;
         }
         alertEl.className = 'alert error show';
@@ -453,7 +457,7 @@ if (res.success) { showLoginSuccessThenRedirect(res.token); return; }
         alertEl.className = 'alert error show';
         alertEl.innerText = 'เกิดข้อผิดพลาด: ' + (err&&err.message||'การเชื่อมต่อขัดข้อง กรุณาลองใหม่');
       })
-      .authChangePasswordForced(pendingTempToken, newPw, navigator.userAgent);
+      .authChangePasswordForced(pendingTempToken, newPw, navigator.userAgent,true);
   }
   // ★ FIX: ลบ syntax error (return/} เกิน) ที่ทำให้ฟังก์ชันนี้พังไปก่อนหน้า
   function doResetFromEmail(e) {

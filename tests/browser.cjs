@@ -26,6 +26,8 @@ window.fixtureProduct={id:'P1',productCode:'P1',productName:'Test Part',partNumb
 window.fixtureCustomer={id:'C1',Customer_Name:'Buyer',Customer_Type:'ลูกค้าทั่วไป',Address:'Saved address',Branch:'สาขา 2',Tax_ID:'1234567890123'};
 window.fixtureInvoice={id:'TX1',invoiceNo:'SYY 0001/10/69',invoiceDate:'2026-10-11',buyerName:'Buyer',buyerAddress:'Saved address',buyerTaxId:'1234567890123',buyerBranch:'สาขา 2',items:[{name:'Test Part',qty:1,unit:'ชิ้น',unitPrice:100}],subtotal:100,vatAmount:7,grandTotal:107};
 window.respond=function(fn,args){
+ if(fn==='getPageTickets')return Object.fromEntries([...document.querySelectorAll('iframe[data-src]')].map(frame=>[frame.id.slice(7),'fixture-next-'+frame.id]));
+ if(fn==='getThaiAddressData')return [['กรุงเทพมหานคร',[['เขตพระนคร',[['พระบรมมหาราชวัง',10200]]]]]];
  if(fn==='getDashboardBootstrap')return {products:[fixtureProduct],movements:[],poVendorMap:{},serverTime:'2026-10-11T05:00:00Z'};
  if(fn==='getDashboardDelta')return {success:true,productStocks:[],movements:[],serverTime:'2026-10-11T05:01:00Z'};
  if(['getBrands','getCategories','getVendorsFull','getCustomersFull','getCarsFull','getAllUsers','getActivityLog'].includes(fn))return [];
@@ -65,7 +67,7 @@ const server = http.createServer((req,res)=>{
   // A real child route receives its role from the same authenticated session as the shell.
   // Preserve that role in local iframe fixtures instead of silently testing staff under a Viewer shell.
   const referringRole=req.headers.referer?new URL(req.headers.referer,'http://localhost').searchParams.get('role'):null;
-  const expired=!manualUat&&u.searchParams.get('token')==='expired-fixture';
+  const expired=!manualUat&&u.searchParams.get('ticket')==='expired-fixture';
   const role=manualUat?'staff':u.searchParams.get('role')||referringRole||'staff';
   let html=render(expired?'login.html':file,role,u.searchParams.get('channel')||'',{embeddedSessionExpired:expired}).replace('<head>','<head>'+fixture);
   if(manualUat) {
@@ -95,7 +97,7 @@ async function main(){
     await page.waitForTimeout(100);
     // Wait for initial mock reads instead of assuming they finish within a
     // fixed delay on a busy host. Held-request tests use their own page setup.
-    await page.waitForFunction(()=>(typeof syyUxBusy==='undefined'||syyUxBusy===0)&&(typeof DASH==='undefined'||(!DASH.loading&&!DASH.catalogPreparing))&&(typeof productInitialized==='undefined'||productInitialized&&!productLoading));
+    await page.waitForFunction(()=>(typeof syyUxBusy==='undefined'||syyUxBusy===0)&&(typeof DASH==='undefined'||(!DASH.loading&&!DASH.catalogPreparing))&&(typeof productInitialized==='undefined'||productInitialized&&!productLoading)&&(typeof productGalleryRead==='undefined'||!productGalleryRead));
     return page;
   }
   let encountered=0;async function check(name,fn){encountered++;if(encountered<Number(process.env.BROWSER_TEST_START||1)||process.env.BROWSER_TEST_MATCH&&!name.includes(process.env.BROWSER_TEST_MATCH))return;await fn();cases++;console.log('PASS: '+name);}
@@ -116,7 +118,7 @@ async function main(){
     }
   });
   await check('Expired menu routes show one actionable session message without a blank frame or asynchronous top navigation',async()=>{
-    const p=await pageFor('index.html');await p.evaluate(()=>document.getElementById('iframe-brands').dataset.src=document.getElementById('iframe-brands').dataset.src.replace('token=test-token','token=expired-fixture'));
+    const p=await pageFor('index.html');await p.evaluate(()=>menuTickets.brands='expired-fixture');
     await p.locator('#menu-brands').click();await p.locator('#syySessionExpired').waitFor({state:'visible'});
     const login=p.locator('#syySessionExpired a');assert.equal(await login.getAttribute('target'),'_top');assert.equal(new URL(await login.getAttribute('href')).search,'?page=login');
     assert.equal(await p.locator('#syySessionExpired').count(),1);assert.equal(await p.evaluate(()=>syyExpiryStarted),true);
@@ -268,7 +270,7 @@ async function main(){
     await p.waitForFunction(()=>DASH.catalogPreview===true&&apiPending.length>0);
     assert.equal(await p.locator('#dashHealthBody [data-syy-skeleton],#dashHealthCard .syy-loading-overlay').count(),0);
     assert.match(await p.locator('#lastUpdated').innerText(),/สินค้า.*พร้อมแล้ว/);
-    assert.match(await p.locator('#dashHealthBody').innerText(),/Test Part/);assert.match(await p.locator('#dashHealthBody').innerText(),/กำลังโหลดประวัติ/);
+    assert.match(await p.locator('#dashHealthBody').innerText(),/Test Part/);assert(await p.locator('#dashHealthBody .sk').count()>0);
     assert.equal(await p.evaluate(()=>DASH.loaded),false);assert.equal(await p.locator('#dashHealthBody button').first().isEnabled(),true);
     await p.evaluate(()=>{apiFailure='getDashboardBootstrap';apiPending.splice(0).forEach(fn=>fn());});
     await p.waitForFunction(()=>!DASH.loading);assert.match(await p.locator('#dashHealthBody').innerText(),/Test Part/);assert.match(await p.locator('#dashHealthBody').innerText(),/โหลดประวัติไม่สำเร็จ/);assert.equal(await p.locator('#homeScreen .sk').count(),0);
@@ -351,7 +353,7 @@ async function main(){
       dashLoad();
     });
     await p.waitForFunction(()=>DASH.loaded&&!DASH.loading&&DASH.products.length===10000);
-    assert.equal(await p.evaluate(()=>syyReadCache.has('getAllProducts[{"compact":true}]')),false);
+    assert.equal(await p.evaluate(()=>syyReadCache.has(syyRichKey)),false);
     assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getDashboardBootstrap').at(-1).args[0].catalogSection.version),'large-version');
     assert.deepEqual(p.errors,[]);await p.close();
   });
@@ -1062,7 +1064,7 @@ async function main(){
     const p=await pageFor('StockIssue.html');
     await p.evaluate(()=>{addToBasket('P1');window.firstInput=document.querySelector('#basketLines input');});
     await p.locator('#basketLines input').fill('1.2');
-    assert.match(await p.locator('#basketLines .b-sub').textContent(),/10 → 8\.8/);
+    assert.doesNotMatch(await p.locator('#basketLines .b-sub').textContent(),/คงเหลือ/);
     await p.evaluate(()=>{syyApplyStockRows(products,[{productCode:'P1',currentStock:1}]);reconcileStockBasket();});
     assert.equal(await p.locator('#btnConfirm').isDisabled(),true);
     await p.keyboard.press('F4');
@@ -1503,7 +1505,7 @@ async function main(){
       const frame=p.frames().find(f=>f.url().includes('file=login.html'));await frame.waitForFunction(()=>typeof doLogin==='function');
       const token='fixture-session';
       await frame.evaluate(({flow,html,token})=>{
-        window.loginResponse=flow==='otp'?{needOtp:true}:flow==='password'?{needPasswordChange:true,tempToken:'fixture-temp'}:{success:true,token};
+        window.loginResponse=flow==='otp'?{needOtp:true}:flow==='password'?{needPasswordChange:true,tempToken:'fixture-temp'}:{success:true,token,homeHtml:html};
         const original=respond;respond=(fn,args)=>fn==='getHomeScreen'?html:fn==='authLogin'||fn==='authChangePasswordForced'?loginResponse:original(fn,args);
         google.script.history={replace(state,params){if(params)window.appHistory={state,params};},setChangeHandler(){}};
         document.getElementById('inpUsername').value='fixture';document.getElementById('inpPassword').value='fixture-password';
@@ -1521,10 +1523,10 @@ async function main(){
       await frame.locator('#menu-products').waitFor({state:'visible'});
       assert.equal(p.url(),outerUrl);assert.equal(await frame.locator('#loginContinue,#viewLogin').count(),0);
       assert.equal(await frame.evaluate(()=>appHistory.params.page),'home');
-      assert.equal(await frame.evaluate(()=>appHistory.params.token),token);
+      assert.equal(await frame.evaluate(()=>appHistory.params.token),undefined);
       assert.equal(await frame.evaluate(()=>pendingPassword),'');
       await frame.waitForFunction(()=>apiCalls.some(x=>x.fn==='getDashboardBootstrap'));
-      assert.equal(await frame.evaluate(()=>apiCalls.filter(x=>x.fn==='getHomeScreen').length),1);
+      assert.equal(await frame.evaluate(()=>apiCalls.filter(x=>x.fn==='getHomeScreen').length),flow==='login'?0:1);
       assert.deepEqual(p.errors,[]);await p.close();
     }
   });
@@ -2076,8 +2078,8 @@ async function main(){
   });
   await check('lazy menu frames show loading, allow explicit retry after timeout and reject the previous frame channel',async()=>{
     const p=await pageFor('index.html');const held=[];await p.route('**/*page=brands*',route=>{held.push(route);});await p.clock.install();await p.locator('#menu-brands').click();await p.waitForFunction(()=>document.getElementById('iframe-brands').syyStatus&&!document.getElementById('iframe-brands').syyStatus.hidden);
-    assert.match(await p.locator('#brandsForm .syy-frame-status').innerText(),/กำลังเปิดหน้า แบรนด์สินค้า/);assert.equal(await p.locator('#brandsForm .syy-frame-status button').isVisible(),false);assert.equal(await p.locator('#brandsForm .syy-frame-status .sk').count(),0);const oldChannel=await p.locator('#iframe-brands').getAttribute('data-channel');
-    await p.clock.fastForward(10001);const direct=p.locator('#brandsForm .syy-frame-status a');assert.equal(await direct.isVisible(),true);const directUrl=new URL(await direct.getAttribute('href'));assert.equal(directUrl.searchParams.get('page'),'brands');assert.equal(directUrl.searchParams.get('token'),'test-token');assert.equal(directUrl.searchParams.has('channel'),false);assert.equal(directUrl.searchParams.has('parentOrigin'),false);assert.equal(await direct.getAttribute('target'),'_blank');assert.match(await direct.getAttribute('rel'),/noopener/);
+    assert.equal(await p.locator('#brandsForm .syy-frame-status strong .syy-sr-only').count(),1);assert.equal(await p.locator('#brandsForm .syy-frame-status button').isVisible(),false);assert.equal(await p.locator('#brandsForm .syy-frame-status .sk').count(),1);const oldChannel=await p.locator('#iframe-brands').getAttribute('data-channel');
+    await p.clock.fastForward(10001);const direct=p.locator('#brandsForm .syy-frame-status a');assert.equal(await direct.isVisible(),true);const directUrl=new URL(await direct.getAttribute('href'));assert.equal(directUrl.searchParams.get('page'),'login');assert.equal(directUrl.searchParams.has('token'),false);assert.equal(directUrl.searchParams.has('channel'),false);assert.equal(directUrl.searchParams.has('parentOrigin'),false);assert.equal(await direct.getAttribute('target'),'_blank');assert.match(await direct.getAttribute('rel'),/noopener/);
     await p.clock.fastForward(21000);assert.match(await p.locator('#brandsForm .syy-frame-status').innerText(),/ยังเปิดหน้าไม่สำเร็จ/);assert.equal(held.length,1,'timeout must not start automatic requests');
     await p.locator('#brandsForm .syy-frame-status button').click();const newChannel=await p.locator('#iframe-brands').getAttribute('data-channel');assert.notEqual(newChannel,oldChannel);await p.waitForFunction(()=>document.getElementById('iframe-brands').dataset.ready==='false');
     await p.evaluate(oldChannel=>{const f=document.getElementById('iframe-brands');window.dispatchEvent(new MessageEvent('message',{source:f.contentWindow,origin:location.origin,data:{action:'PAGE_READY',channel:oldChannel}}));},oldChannel);assert.equal(await p.locator('#brandsForm .syy-frame-status').isVisible(),true);
@@ -2201,7 +2203,9 @@ async function main(){
       assert.equal(await badge.count(),status===true?1:0);
     }
     assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getProductImageBatch').length),0);
-    await p.evaluate(()=>{apiHold='getProductImageBatch';openViewModal('P1');openViewModal('P1');});assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getProductImageBatch').length),1);await p.evaluate(()=>{apiHold='';apiPending.shift()();});await p.locator('#viewProductModal.active').waitFor();assert.equal(await p.evaluate(()=>productsCache[0].imageUpdateTime),'image-v1');assert.equal(await badge.innerText(),'มีรูป');await p.evaluate(()=>{closeModal('viewProductModal');openEditModal('P1');});await p.locator('#productModal.active').waitFor();assert.equal(await p.evaluate(()=>imageReads),1);assert.equal(await p.evaluate(()=>productImageDraftDirty),false);assert.deepEqual(p.errors,[]);await p.close();
+    await p.evaluate(()=>{apiHold='getProductImageBatch';openViewModal('P1');openViewModal('P1');});
+    await p.waitForFunction(()=>apiPending.length===1);
+    assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getProductImageBatch').length),1);await p.evaluate(()=>{apiHold='';apiPending.shift()();});await p.locator('#viewProductModal.active').waitFor();assert.equal(await p.evaluate(()=>productsCache[0].imageUpdateTime),'image-v1');assert.equal(await badge.innerText(),'มีรูป');await p.evaluate(()=>{closeModal('viewProductModal');openEditModal('P1');});await p.locator('#productModal.active').waitFor();assert.equal(await p.evaluate(()=>imageReads),1);assert.equal(await p.evaluate(()=>productImageDraftDirty),false);assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Admin correction requires a current preview, survives uncertain response/reload and retries the exact operation once',async()=>{
     const p=await pageFor('StockIssue.html','admin');await p.evaluate(()=>{window.correctionFixture={docNo:'SI-original',billNo:'SI-20261028-0001',complete:true,movements:[{id:'SI-original-1',docNo:'SI-original',type:'OUT',issueStatus:'active',issueRevision:0,productCode:'P1',productName:'Part',qty:5,unitPrice:200,hasUnitPrice:true,reason:'ขายหน้าร้าน'}]};const old=respond;respond=(fn,args)=>fn==='getStockIssueCorrectionPreview'?{previewToken:'confirmed-preview',oldAmount:1000,newAmount:600,changes:[{productCode:'P1',before:12,after:14,delta:2}],warning:'ตรวจใบกำกับแยกต่างหาก'}:old(fn,args);renderMovementDetail(correctionFixture);openModal('movementDetailModal');});
@@ -2456,7 +2460,7 @@ async function main(){
     await users.evaluate(()=>{const prior=respond;respond=(fn,args)=>fn==='getAllUsers'?[{id:'U1',username:'retained-user',role:'admin',status:'Active'}]:prior(fn,args);loadTable();});
     await users.getByText('retained-user',{exact:true}).waitFor();
     await users.evaluate(()=>{apiHold='getAllUsers';loadTable();});
-    await users.getByText('กำลังโหลด...', {exact:true}).waitFor();
+    await users.locator('#userBody[aria-busy=true]').waitFor();
     assert(await users.getByText('retained-user',{exact:true}).isVisible());
     await users.evaluate(()=>{apiHold='';apiPending.shift()();});
     await users.waitForFunction(()=>!usersLoading);
@@ -2499,6 +2503,7 @@ async function main(){
   });
   await check('Backdated POS validates dates, retries the identical payload after reload and resets to normal',async()=>{
     const p=await pageFor('StockIssue.html');
+    await p.waitForFunction(()=>products.some(product=>product.productCode==='P1'));
     await p.evaluate(()=>addToBasket('P1'));
     await p.locator('#issuePast').check();
     const yesterday=await p.evaluate(()=>addCalendarDays(businessDate(),-1));
@@ -2528,8 +2533,15 @@ async function main(){
     assert.equal(await p.evaluate(()=>apiCalls.some(c=>c.fn==='issueStock')),false);
     await p.locator('#pastReason').fill('<b>offline</b>');
     await p.evaluate(()=>{apiFailure='issueStock';});
-    await p.keyboard.press('F4');
-    await p.waitForFunction(()=>issueUncertain()&&!issueBusy);
+    await p.locator('#btnConfirm').click();
+    try{await p.waitForFunction(()=>issueUncertain()&&!issueBusy,null,{timeout:5000});}
+    catch(error){
+      const state=await p.evaluate(()=>({busy:issueBusy,uncertain:issueUncertain(),basket:basket.length,
+        calls:apiCalls.map(call=>call.fn),alerts:alerts.map(dialog=>dialog.title),
+        date:document.getElementById('issueDay').value,notice:document.getElementById('pastNotice').textContent,
+        toast:document.getElementById('toastWrap').textContent}));
+      throw Error('Backdated submission did not settle: '+JSON.stringify({state,errors:p.errors}),{cause:error});
+    }
     const sent=await p.evaluate(()=>apiCalls.find(c=>c.fn==='issueStock').args[0]);
     assert.equal(sent.businessDate,yesterday);
     assert.equal(sent.backdateReason,'<b>offline</b>');assert.equal(sent.refNo,undefined);
@@ -2538,7 +2550,7 @@ async function main(){
     await p.waitForFunction(()=>issueUncertain()&&basket.length);
     assert.equal(await p.locator('#issueDay').inputValue(),thaiYesterday);
     assert.ok(await p.locator('#issuePast').isDisabled());
-    await p.keyboard.press('F4');
+    await p.locator('#btnConfirm').click();
     await p.waitForFunction(()=>!issueBusy&&!basket.length&&products.length);
     assert.deepEqual(await p.evaluate(()=>apiCalls.find(c=>c.fn==='issueStock').args[0]),sent);
     assert.ok(await p.locator('#issueNormal').isChecked());

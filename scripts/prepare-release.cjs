@@ -34,7 +34,8 @@ function stagingSource(source,project,mailbox) {
 }
 function validateSources(files) {
   const required = ['Code.gs','Catalog.gs','Dashboard.gs','ReadCache.gs','Firestore.gs',
-    'ProductImagesV2.gs','PasswordKdf.gs','index.html','login.html','Shared.html','appsscript.json'];
+    'ProductImagesV2.gs','PasswordKdf.gs','Auth.gs','BackupService.gs','PurchaseService.gs',
+    'DocumentService.gs','StockService.gs','Loading.html','DataService.html','TableManager.html','AddressFields.html','index.html','login.html','Shared.html','appsscript.json'];
   for(const name of required)
     if(!files.has(name))throw Error('Missing release dependency: '+name);
   for(const [name,bytes] of files) {

@@ -258,7 +258,7 @@ async function main(){
     await page.waitForFunction(()=>DASH.catalogPreview||DASH.loaded);const usableMs=Math.round(performance.now()-start);
     await page.waitForFunction(()=>DASH.loaded&&!DASH.loading&&DASH.products.length===10000&&DASH.movements.length===1200);
     const completeMs=Math.round(performance.now()-start);
-    if(enabled)await page.waitForFunction(async()=>Boolean((await syyDiskCache.lookup('getAllProducts[{"compact":true}]'))?.record));
+    if(enabled)await page.waitForFunction(async()=>Boolean((await syyDiskCache.lookup(syyRichKey))?.record));
     assert.equal(await page.evaluate(()=>syyDiskCache.enabled),enabled);
     return {usableMs,completeMs};
    }

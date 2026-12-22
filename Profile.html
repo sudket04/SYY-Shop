@@ -74,7 +74,7 @@
       <div class="profile-head">
         <div class="avatar" id="avatarInitial">?</div>
         <div>
-          <div class="profile-name" id="profFullName">กำลังโหลด...</div>
+          <div class="profile-name" id="profFullName"></div>
           <span class="role-badge" id="profRoleBadge">-</span>
           <button type="button" class="btn-outline" id="profileRetry" onclick="loadProfile()" hidden>ลองโหลดโปรไฟล์อีกครั้ง</button>
         </div>
@@ -124,7 +124,7 @@
       <div class="card-sub">เพิ่มความปลอดภัยด้วยรหัส 6 หลักจากแอป Google Authenticator หรือ Microsoft Authenticator</div><p id="totpPolicy" style="color:#64748b;font-size:13px"></p>
 
       <div class="totp-status" id="totpStatusBox">
-        <div><span class="status-dot off" id="totpDot"></span><span id="totpStatusText">กำลังโหลดสถานะ...</span></div>
+        <div><span class="status-dot off" id="totpDot"></span><span id="totpStatusText"></span></div>
         <button class="btn-outline" id="btnTotpAction" onclick="handleTotpAction()" style="display:none;">เปิดใช้งาน</button>
       </div>
 
@@ -163,7 +163,7 @@
             </tr>
           </thead>
           <tbody id="logTableBody">
-            <tr class="empty-row"><td colspan="6">⏳ กำลังโหลด...</td></tr>
+            <tr class="empty-row"><td colspan="6"></td></tr>
           </tbody>
         </table>
       </div>
@@ -239,16 +239,15 @@
 
 <?!= include_('UiSystem'); ?>
 <?!= include_('Shared'); ?>
+<?!= include_('Loading'); ?>
+<?!= include_('DataService'); ?>
 <script>
-/* ══════════════════════════════════════════════════════════════
-   ★ API Gateway helper ของหน้านี้เอง (แบบ chainable .withSuccessHandler().run())
-   ต่างจาก callApi(fnName,args,onSuccess,onFailure) ใน Shared.html โดยเจตนา —
-   หน้านี้ต้องรู้ตัวตนผู้ใช้ก่อนแสดงผลอะไรเลย จึงคงรูปแบบเดิมไว้ ไม่ได้ใช้ตัวจาก Shared
-   ══════════════════════════════════════════════════════════════ */
+// Password and MFA changes use the existing chainable handlers.
+// Keep this adapter separate from the shared read API.
 var AUTH_TOKEN = '<?= authToken ?>';
 var WEB_APP_URL = '<?= webAppUrl ?>';
 
-function callApi(fnName) {
+function profileAction(fnName) {
   var callArgs = Array.prototype.slice.call(arguments, 1);
   var runner = google.script.run;
   var failure=null;
@@ -279,7 +278,6 @@ function callApi(fnName) {
   };
 }
 
-function esc(v) { return String(v||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
 var myProfile = null;
 var profileLoading = false;
@@ -297,7 +295,10 @@ syyOnReady(function(){
   loadProfile();
 });
 
-function goHome() { window.top.location.href = WEB_APP_URL + '?page=home&token=' + encodeURIComponent(AUTH_TOKEN); }
+function goHome() {
+  if(syyFrameChannel()){syyPostParent({action:'OPEN_HOME'});return;}
+  window.top.location.href=WEB_APP_URL+'?page=home';
+}
 
 function switchTab(name) {
   ['profile','security','log'].forEach(function(t) {
@@ -418,7 +419,7 @@ function doChangePassword() {
   btn.disabled = true;
   btn.innerHTML = '<span class="spinner"></span>กำลังบันทึก...';
 
-  callApi('authChangePassword', AUTH_TOKEN, oldPw, newPw)
+  profileAction('authChangePassword', AUTH_TOKEN, oldPw, newPw)
     .withSuccessHandler(function (res) {
       btn.disabled = false;
       btn.innerText = '💾 บันทึกรหัสผ่านใหม่';
@@ -446,7 +447,7 @@ function doChangePassword() {
 function doLogout() {
   swyConfirm({icon:'question', title:'ออกจากระบบ?', html:'คุณต้องการออกจากระบบตอนนี้ใช่หรือไม่', confirmText:'ออกจากระบบ', danger:true}).then(function(ok){
     if (!ok) return;
-    callApi('authLogout', AUTH_TOKEN)
+    profileAction('authLogout', AUTH_TOKEN)
       .withSuccessHandler(function () { finishLogout(); })
       .withFailureHandler(function () { finishLogout(); })
       .run();
@@ -464,7 +465,7 @@ function openTotpSetupModal() {
   document.getElementById('qrCanvasHolder').innerHTML = '<div class="sk" style="width:180px;height:180px;margin:auto" role="status" aria-label="กำลังสร้างรหัส QR"></div>';
   openModal('totpSetupModal');
 
-  callApi('authStartTotpSetup', AUTH_TOKEN)
+  profileAction('authStartTotpSetup', AUTH_TOKEN)
     .withSuccessHandler(function (res) {
       if (!res.success) {
         document.getElementById('qrCanvasHolder').innerHTML = '<div style="color:#dc2626; font-size:13px;">' + esc(res.message) + '</div>';
@@ -519,7 +520,7 @@ function doConfirmTotpSetup() {
   btn.disabled = true;
   btn.innerHTML = '<span class="spinner"></span>กำลังตรวจสอบ...';
 
-  callApi('authConfirmTotpSetup', AUTH_TOKEN, code)
+  profileAction('authConfirmTotpSetup', AUTH_TOKEN, code)
     .withSuccessHandler(function (res) {
       btn.disabled = false;
       btn.innerText = 'ยืนยันการเปิดใช้งาน';
@@ -571,7 +572,7 @@ function doDisableTotp() {
   btn.disabled = true;
   btn.innerText = 'กำลังดำเนินการ...';
 
-  callApi('authDisableTotp', AUTH_TOKEN, pw)
+  profileAction('authDisableTotp', AUTH_TOKEN, pw)
     .withSuccessHandler(function (res) {
       btn.disabled = false;
       btn.innerText = 'ปิดการใช้งาน';

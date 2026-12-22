@@ -54,7 +54,10 @@ store.put('Master_Vendors/V001',{Vendor_name:'ผู้จำหน่ายท�
 store.put('Master_Customers/C001',{Customer_Name:'ลูกค้าทดสอบ',Customer_Type:'ลูกค้าทั่วไป',Status:'Active'});
 
 function installBridge() {
-  window.google = {script:{run:{withSuccessHandler(ok) {
+  window.google = {script:{history:{replace(state,params,hash){
+    const url=new URL(location.href);url.search=new URLSearchParams(params);url.hash=hash;
+    window.history.replaceState(state,'',url);
+  },setChangeHandler(handler){window.addEventListener('popstate',handler);}},run:{withSuccessHandler(ok) {
     const call = (fn,args) => fetch('/rpc', {
       method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({fn,args})
     }).then(response => {
@@ -105,6 +108,15 @@ const server = http.createServer(async (req,res) => {
 });
 
 let browser, context, origin, page;
+api.ScriptApp.getService=()=>({getUrl:()=>origin+'/'});
+api.HtmlService={XFrameOptionsMode:{ALLOWALL:1},createHtmlOutputFromFile(name){
+  return {getContent:()=>fs.readFileSync(path.resolve(__dirname,'..',name+'.html'),'utf8')};
+},createTemplateFromFile(name){
+  return {evaluate(){
+    const html=evaluateTemplate(name+'.html',this);
+    return {getContent:()=>html,setTitle(){return this;},setXFrameOptionsMode(){return this;}};
+  }};
+}};
 const findDoc = (collection,field,value) => [...store.docs.keys()].find(key => key.startsWith(collection+'/') && store.value(key,field)===value);
 const fill = async fields => {for (const [id,value] of Object.entries(fields)) await page.locator('#'+id).fill(value);};
 const click = selector => page.locator(selector).click();
@@ -146,6 +158,8 @@ async function main() {
     await click('#btnLogin');
     await page.waitForURL(url=>url.searchParams.get('page')==='home');
     await page.waitForFunction(()=>DASH.loaded&&!DASH.loading);
+    assert.equal(await page.locator('body').getAttribute('data-login-entry'),'true');
+    assert(!rpc.some(call=>call.op==='getHomeScreen'));
   });
 
   const masters = [
@@ -211,31 +225,16 @@ async function main() {
     await open('products','viewer');
     const badge=page.locator('#productBody tr').filter({hasText:'กรองน้ำมัน UAT'}).locator('.product-image-badge');
     await badge.waitFor();
+    await page.waitForFunction(code=>productByCode(code)?.imageUrls?.length===1,id);
     const reads=rpc.filter(call=>call.op==='getProductImageBatch').length;
-    let releaseImage;
-    const holdImage=new Promise(resolve=>{releaseImage=resolve;});
-    const holdFirstImage=async route=>{
-      const request=route.request().postDataJSON();
-      if(request.args?.[1]==='getProductImageBatch')await holdImage;
-      await route.continue();
-    };
-    await page.route('**/rpc',holdFirstImage);
-    await badge.press('Enter');
-    await page.getByText('กำลังโหลดรูปสินค้า…',{exact:true}).waitFor();
-    await page.keyboard.press('Escape');
-    await page.locator('#productImageViewer.active').waitFor({state:'detached'});
-    releaseImage();
-    await page.waitForFunction(()=>productImageCache.size>0);
-    assert.equal(await page.locator('#productImageViewer.active').count(),0);
-    await page.unroute('**/rpc',holdFirstImage);
     await badge.press('Enter');
     await page.waitForFunction(()=>document.getElementById('productImageViewerImg')?.naturalWidth===128);
-    assert.equal(rpc.filter(call=>call.op==='getProductImageBatch').length,reads+1);
+    assert.equal(rpc.filter(call=>call.op==='getProductImageBatch').length,reads);
     await page.keyboard.press('Escape');
     await page.locator('#productImageViewer.active').waitFor({state:'detached'});
     await badge.click();
     await page.locator('#productImageViewerImg').waitFor();
-    assert.equal(rpc.filter(call=>call.op==='getProductImageBatch').length,reads+1);
+    assert.equal(rpc.filter(call=>call.op==='getProductImageBatch').length,reads);
     await open('products');await fill({tableSearchInput:id});
     await page.locator('#productBody .product-image-badge').waitFor();
     assert.equal(await page.locator('#productBody img').count(),0);
@@ -344,6 +343,7 @@ async function main() {
 
   await check('PO: enter order quantity and note, receive partially and finish receipt',async()=>{
     await open('orders');
+    await page.locator('.order-table tr').filter({has:page.locator('#poQty_P001')}).locator('input[type="checkbox"]').check();
     const qty=page.locator('#poQty_P001');
     await qty.fill('5');await qty.press('Tab');
     await click('#btnCreatePO_V001');
@@ -398,15 +398,11 @@ async function main() {
     api.clearCollectionCache_('Master_Products');
     await open('products','viewer');
     await page.waitForFunction(()=>!productLoading&&productsCache.length>=3);
-    await page.waitForFunction(async()=>{
-      const key=Array.from(syyReadCache.keys()).find(key=>key.startsWith('getAllProducts[')&&key.includes('"paged":true'));
-      return key && (await syyDiskCache.lookup(key))?.record;
-    });
+    await page.waitForFunction(async()=>!!(await syyDiskCache.lookup(syyRichKey))?.record);
     const cache=await page.evaluate(()=>{
-      const entry=Array.from(syyReadCache.entries()).find(([key])=>key.startsWith('getAllProducts[')&&key.includes('"paged":true'));
-      if(!entry) return null;
-      const [key,record]=entry, payload=JSON.parse(record.raw);
-      return {statuses:payload.products.map(row=>row.hasImage),eligibleAsSent:syyDiskCache.eligible(key,record.raw)};
+      const record=syyReadCache.get(syyRichKey),payload=JSON.parse(record.raw);
+      const imageStatus=payload.fields.indexOf('hasImage');
+      return {statuses:payload.rows.map(row=>row[imageStatus]),eligibleAsSent:syyDiskCache.eligible(syyRichKey,record.raw)};
     });
     assert(cache.eligibleAsSent);assert(cache.statuses.includes(true)&&cache.statuses.includes(false)&&cache.statuses.includes(null));
     observations.push({id:'CATALOG-DISK-SCHEMA',...cache});
@@ -425,7 +421,7 @@ async function main() {
         return post.apply(this,arguments);
       };
     });
-    await page.getByRole('button',{name:'ตัดสต๊อก + เปิดร่างใบกำกับ',exact:true}).click();
+    await click('#btnIssueInvoice');
     const source=store.docs.get('Master_Products/P001');
     source.fields.Selling_Price={doubleValue:135.25};
     source.updateTime='uat-price-change';
@@ -439,7 +435,7 @@ async function main() {
     assert.equal(await page.evaluate(()=>window.uatInvoiceDraft),undefined);
     assert.match(await page.locator('#basketLines .price-locked').innerText(),/135\.25/);
     await confirm();
-    await page.getByRole('button',{name:'ตัดสต๊อก + เปิดร่างใบกำกับ',exact:true}).click();
+    await click('#btnIssueInvoice');
     await confirm();
     await page.waitForFunction(()=>Array.isArray(window.uatInvoiceDraft));
     const movement=findDoc('Stock_Movements','Note','UAT-PRICE-RACE');

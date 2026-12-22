@@ -346,19 +346,19 @@
     <div class="modal-overlay" id="dashBillModal" onclick="if(event.target===this)dashCloseBill()"><div class="modal-box" style="width:960px" role="dialog" aria-modal="true" aria-labelledby="dashBillTitle"><div class="modal-header"><span id="dashBillTitle">รายละเอียดบิลขาย</span><button type="button" class="modal-close" onclick="dashCloseBill()" aria-label="ปิดรายละเอียดบิล">×</button></div><div class="modal-body" id="dashBillBody" aria-live="polite"></div><div class="modal-footer"><button type="button" class="btn btn-ghost" onclick="dashCloseBill()">ปิด</button></div></div></div>
 
     <!-- ─── SUB PAGES (lazy iframe) ─── -->
-    <div id="stockissueForm"  class="form-wrapper"><iframe id="iframe-stockissue"  data-src="<?= webAppUrl ?>?page=stockissue&token=<?= authToken ?>"></iframe></div>
-    <div id="productsForm"    class="form-wrapper"><iframe id="iframe-products"    data-src="<?= webAppUrl ?>?page=products&token=<?= authToken ?>"></iframe></div>
-    <div id="ordersForm"      class="form-wrapper"><iframe id="iframe-orders"      data-src="<?= webAppUrl ?>?page=orders&token=<?= authToken ?>"></iframe></div>
-    <div id="taxinvoiceForm"  class="form-wrapper"><iframe id="iframe-taxinvoice"  data-src="<?= webAppUrl ?>?page=taxinvoice&token=<?= authToken ?>"></iframe></div>
-    <div id="quotationForm"   class="form-wrapper"><iframe id="iframe-quotation"   data-src="<?= webAppUrl ?>?page=quotation&token=<?= authToken ?>"></iframe></div>
-    <div id="brandsForm"      class="form-wrapper"><iframe id="iframe-brands"      data-src="<?= webAppUrl ?>?page=brands&token=<?= authToken ?>"></iframe></div>
-    <div id="categoriesForm"  class="form-wrapper"><iframe id="iframe-categories"  data-src="<?= webAppUrl ?>?page=categories&token=<?= authToken ?>"></iframe></div>
-    <div id="vendorsForm"     class="form-wrapper"><iframe id="iframe-vendors"     data-src="<?= webAppUrl ?>?page=vendors&token=<?= authToken ?>"></iframe></div>
-    <div id="customersForm"   class="form-wrapper"><iframe id="iframe-customers"   data-src="<?= webAppUrl ?>?page=customers&token=<?= authToken ?>"></iframe></div>
-    <div id="zonesForm"       class="form-wrapper"><iframe id="iframe-zones"       data-src="<?= webAppUrl ?>?page=zones&token=<?= authToken ?>"></iframe></div>
-    <div id="carsForm"        class="form-wrapper"><iframe id="iframe-cars"        data-src="<?= webAppUrl ?>?page=cars&token=<?= authToken ?>"></iframe></div>
-    <div id="manageusersForm" class="form-wrapper"><iframe id="iframe-manageusers" data-src="<?= webAppUrl ?>?page=manageusers&token=<?= authToken ?>"></iframe></div>
-    <div id="profileForm"     class="form-wrapper"><iframe id="iframe-profile"     data-src="<?= webAppUrl ?>?page=profile&token=<?= authToken ?>"></iframe></div>
+    <div id="stockissueForm"  class="form-wrapper"><iframe id="iframe-stockissue"  data-src="<?= webAppUrl ?>?page=stockissue"></iframe></div>
+    <div id="productsForm"    class="form-wrapper"><iframe id="iframe-products"    data-src="<?= webAppUrl ?>?page=products"></iframe></div>
+    <div id="ordersForm"      class="form-wrapper"><iframe id="iframe-orders"      data-src="<?= webAppUrl ?>?page=orders"></iframe></div>
+    <div id="taxinvoiceForm"  class="form-wrapper"><iframe id="iframe-taxinvoice"  data-src="<?= webAppUrl ?>?page=taxinvoice"></iframe></div>
+    <div id="quotationForm"   class="form-wrapper"><iframe id="iframe-quotation"   data-src="<?= webAppUrl ?>?page=quotation"></iframe></div>
+    <div id="brandsForm"      class="form-wrapper"><iframe id="iframe-brands"      data-src="<?= webAppUrl ?>?page=brands"></iframe></div>
+    <div id="categoriesForm"  class="form-wrapper"><iframe id="iframe-categories"  data-src="<?= webAppUrl ?>?page=categories"></iframe></div>
+    <div id="vendorsForm"     class="form-wrapper"><iframe id="iframe-vendors"     data-src="<?= webAppUrl ?>?page=vendors"></iframe></div>
+    <div id="customersForm"   class="form-wrapper"><iframe id="iframe-customers"   data-src="<?= webAppUrl ?>?page=customers"></iframe></div>
+    <div id="zonesForm"       class="form-wrapper"><iframe id="iframe-zones"       data-src="<?= webAppUrl ?>?page=zones"></iframe></div>
+    <div id="carsForm"        class="form-wrapper"><iframe id="iframe-cars"        data-src="<?= webAppUrl ?>?page=cars"></iframe></div>
+    <div id="manageusersForm" class="form-wrapper"><iframe id="iframe-manageusers" data-src="<?= webAppUrl ?>?page=manageusers"></iframe></div>
+    <div id="profileForm"     class="form-wrapper"><iframe id="iframe-profile"     data-src="<?= webAppUrl ?>?page=profile"></iframe></div>
   </div>
 </div>
 
@@ -466,6 +466,7 @@
     <div class="modal-header"><span>📋 Activity Log</span><button class="modal-close" onclick="closeModal('logModal')">×</button></div>
     <div class="modal-body">
       <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+        <input type="search" id="logQuery" class="input" placeholder="ผู้ใช้ / กิจกรรม / รหัส" aria-label="ค้นหาประวัติการใช้งาน" oninput="renderLog()">
         <select id="logFilter" class="select" onchange="renderLog()">
           <option value="">ทั้งหมด</option><option value="save">บันทึก</option><option value="update">อัปเดต</option><option value="delete">ลบ</option>
         </select>
@@ -485,7 +486,12 @@
 <?!= include_('XLFilter'); ?>
 <?!= include_('UiSystem'); ?>
 <?!= include_('Shared'); ?>
+<?!= include_('Loading'); ?>
+<?!= include_('DataService'); ?>
 <script>
+  var menuTickets = <?!= typeof menuTickets === 'undefined' ? '{}' : JSON.stringify(menuTickets) ?>;
+  var ticketDeadline = Date.now()+270000;
+  var renewingTickets;
   var AUTH_TOKEN  = "<?= authToken ?>";
   var USER_ROLE   = "<?= userRole ?>";
   var USER_NAME   = "<?= userName ?>";
@@ -654,12 +660,16 @@
     var d = e.data || {};
     var readyFrame=Array.from(document.querySelectorAll('iframe[data-channel]')).find(function(f){return f.dataset.channel===d.channel;});
     if(readyFrame&&['PAGE_READY','PAGE_UNAVAILABLE','SESSION_EXPIRED'].indexOf(d.action)>=0)syyPostFrame(readyFrame,{action:'PAGE_ACK'});
-    if(d.action==='PAGE_UNAVAILABLE'){if(readyFrame&&readyFrame.syyDelayed)readyFrame.syyDelayed('AUTH_UNAVAILABLE');return;}
+    if(d.action==='OPEN_HOME'&&readyFrame?.id==='iframe-profile'){switchPage('home');return;}
+    if(d.action==='PAGE_UNAVAILABLE'){
+      if(readyFrame)syyFrameUnavailable(readyFrame,d.code);
+      return;
+    }
     if((/_READY$/.test(d.action)||d.action==='PAGE_DATA_ERROR')&&readyFrame&&readyFrame.dataset.ready!=='true'){
       syyFrameOpened(readyFrame);
       // Show the child page's own error and retry even if its first handshake was lost.
       if(d.action==='PAGE_DATA_READY'||d.action==='PAGE_DATA_ERROR')syyPostFrame(readyFrame,{action:'PAGE_ACK'});
-      if(readyFrame.parentElement?.classList.contains('active'))syyPostFrame(readyFrame,{action:'PAGE_ACTIVATED'});
+      syyPostFrame(readyFrame,{action:readyFrame.parentElement?.classList.contains('active')?'PAGE_ACTIVATED':'PAGE_HIDDEN'});
     }
     if(d.action==='PAGE_DATA_READY'){if(readyFrame)syyFrameTrace(readyFrame,'data-ready');return;}
     if(d.action==='PAGE_DATA_ERROR'){if(readyFrame)syyFrameTrace(readyFrame,'data-error',d.code);return;}
@@ -778,8 +788,18 @@
       return Array.from(bytes,function(value){return value.toString(16).padStart(2,'0');}).join('');
     }catch(e){return '';}
   }
-  function syyOpenFrame(frame,retry){
+  function syyFrameUnavailable(frame,code){
+    // A missing one-use ticket was rejected before the page could read any data.
+    // Retry that case once, never renew a session or replay a business operation.
+    if(code==='TICKET_UNAVAILABLE'&&!frame.syyTicketRetried){
+      syyOpenFrame(frame,true,true);
+      return;
+    }
+    if(frame.syyDelayed)frame.syyDelayed(code==='TICKET_UNAVAILABLE'?code:'AUTH_UNAVAILABLE');
+  }
+  function syyOpenFrame(frame,retry,renewal){
     if(!frame||!frame.dataset.src)return;
+    frame.syyTicketRetried=!!renewal;
     if(retry||!frame.dataset.channel){
       var next=new URL(frame.dataset.src,location.href);
       frame.dataset.channel=syyNewFrameChannel();
@@ -797,23 +817,44 @@
       status=frame.syyStatus=document.createElement('div');status.className='syy-frame-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
       status.syyTitle=document.createElement('strong');status.syyMessage=document.createElement('span');status.syyRetry=document.createElement('button');status.syyRetry.type='button';status.syyRetry.className='btn btn-primary';status.syyRetry.textContent='ลองเปิดหน้านี้อีกครั้ง';
       status.syyRetry.addEventListener('click',function(){syyOpenFrame(frame,true);});status.append(status.syyTitle,status.syyMessage,status.syyRetry);frame.parentElement.appendChild(status);
-      status.syyDirect=document.createElement('a');status.syyDirect.className='btn btn-ghost';status.syyDirect.textContent='เปิดหน้านี้โดยตรง';status.syyDirect.target='_blank';status.syyDirect.rel='noopener noreferrer';status.appendChild(status.syyDirect);
+      status.syyDirect=document.createElement('a');status.syyDirect.className='btn btn-ghost';status.syyDirect.textContent='เข้าสู่ระบบในแท็บใหม่';status.syyDirect.target='_blank';status.syyDirect.rel='noopener noreferrer';status.appendChild(status.syyDirect);
     }
-    var direct=new URL(frame.dataset.src,location.href);direct.searchParams.delete('channel');direct.searchParams.delete('parentOrigin');status.syyDirect.href=direct.href;status.syyDirect.hidden=true;
-    status.hidden=false;status.syyRetry.hidden=true;status.syyTitle.textContent='กำลังเปิดหน้า '+(LABEL_OF[frame.id.replace('iframe-','')]||'');status.syyMessage.textContent='กรุณารอสักครู่…';
-    function delayed(code){if(frame.dataset.ready==='true')return;clearTimeout(frame.syyOpenTimer);clearTimeout(frame.syySlowTimer);var unavailable=code==='AUTH_UNAVAILABLE';syyFrameTrace(frame,'open-error',code);status.syyTitle.textContent=unavailable?'ยังตรวจสอบการเชื่อมต่อไม่ได้':'ยังเปิดหน้าไม่สำเร็จ';status.syyMessage.textContent=unavailable?'ระบบตรวจบัญชีไม่พร้อมชั่วคราว กรุณาลองเปิดหน้าอีกครั้ง':'เปิดผ่านเมนูไม่สำเร็จ ลองเปิดหน้าโดยตรง หรือลองเมนูนี้อีกครั้ง';status.syyRetry.hidden=false;status.syyDirect.hidden=false;}
+    var direct=new URL(frame.dataset.src,location.href);direct.searchParams.delete('channel');direct.searchParams.delete('parentOrigin');direct.search='?page=login';status.syyDirect.href=direct.href;status.syyDirect.hidden=true;
+    status.hidden=false;status.syyRetry.hidden=true;status.syyTitle.innerHTML='<span class="syy-sr-only">กำลังเปิดหน้า</span>';
+    status.syyMessage.innerHTML='<span class="sk" style="width:min(360px,65vw);height:10px"></span>';
+    function delayed(code){if(frame.dataset.ready==='true')return;clearTimeout(frame.syyOpenTimer);clearTimeout(frame.syySlowTimer);var unavailable=code==='AUTH_UNAVAILABLE';syyFrameTrace(frame,'open-error',code);status.syyTitle.textContent=unavailable?'ยังตรวจสอบการเชื่อมต่อไม่ได้':'ยังเปิดหน้าไม่สำเร็จ';status.syyMessage.textContent=unavailable?'ระบบตรวจบัญชีไม่พร้อมชั่วคราว กรุณาลองเปิดหน้าอีกครั้ง':'ลองเปิดเมนูอีกครั้ง หรือเข้าสู่ระบบในแท็บใหม่';status.syyRetry.hidden=false;status.syyDirect.hidden=false;}
     if(!frame.dataset.channel){delayed('FRAME_CHANNEL_UNAVAILABLE');return;}
     frame.syyDelayed=delayed;frame.onerror=function(){delayed('FRAME_ERROR');};frame.syyOpenTimer=setTimeout(function(){delayed('FRAME_TIMEOUT');},30000);
     frame.onload=function(){if(frame.syyTrace)frame.syyTrace.frameLoadMs=Math.max(0,Math.round(performance.now()-frame.syyTrace.started));};
-    frame.syySlowTimer=setTimeout(function(){if(frame.dataset.ready!=='true'){status.syyMessage.textContent='กำลังรอเปิดหน้า สามารถเปิดหน้านี้โดยตรงได้';status.syyDirect.hidden=false;}},10000);
-    frame.src=frame.dataset.src;
+    frame.syySlowTimer=setTimeout(function(){if(frame.dataset.ready!=='true'){status.syyMessage.textContent='';status.syyDirect.hidden=false;}},10000);
+    const route=frame.id.slice(7), channel=frame.dataset.channel;
+    function navigate(){
+      if(frame.dataset.channel!==channel||frame.dataset.ready==='true')return;
+      const url=new URL(frame.dataset.src);
+      if(!menuTickets[route]){delayed('TICKET_UNAVAILABLE');return;}
+      url.searchParams.set('ticket',menuTickets[route]);
+      delete menuTickets[route];
+      frame.src=url.href;
+    }
+    if(menuTickets[route]&&Date.now()<ticketDeadline){navigate();return;}
+    if(!renewingTickets){
+      renewingTickets=new Promise((resolve,reject)=>{
+        callApi('getPageTickets',[],resolve,reject,{loadingManaged:true});
+      }).then(tickets=>{
+        menuTickets=tickets;
+        ticketDeadline=Date.now()+270000;
+      }).finally(()=>{renewingTickets=null;});
+    }
+    renewingTickets.then(navigate,()=>{if(frame.dataset.channel===channel)delayed('TICKET_UNAVAILABLE');});
   }
   function switchPage(id,fromHistory){
-    document.querySelectorAll('iframe[data-channel]').forEach(function(frame){if(frame.src)syyPostFrame(frame,{action:'PAGE_HIDDEN'});});
     var target=null;
     MENU.some(function(g){ return g.items.some(function(it){ if(it.id===id){target=it;return true;} return false; }); });
     if(target && !canSee(target)) return;
     if(!target&&id!=='home'&&id!=='profile')return;
+    document.querySelectorAll('iframe[data-channel]').forEach(function(frame){
+      if(frame.id!=='iframe-'+id&&frame.dataset.ready==='true')syyPostFrame(frame,{action:'PAGE_HIDDEN'});
+    });
     if(!fromHistory&&window.syyNavCurrent!==id)syyRecordNavigation(id,false);window.syyNavCurrent=id;syyLocalSet('view','navigation',id);
     document.querySelectorAll('.menu-item').forEach(function(m){ m.classList.remove('active'); });
     var mi=document.getElementById('menu-'+id); if(mi) mi.classList.add('active');
@@ -838,10 +879,10 @@
       return;
     }
     var frame=document.getElementById('iframe-'+id);
-    if(frame && !frame.src && frame.dataset.src)syyOpenFrame(frame,false);
+    if(frame && !frame.src && frame.dataset.src && !frame.syyStatus)syyOpenFrame(frame,false);
     var wrap=document.getElementById(id+'Form');
     if(wrap) wrap.classList.add('active');
-    if(frame) {syyPostFrame(frame,{action:'PAGE_ACTIVATED'});frame.addEventListener('load',function(){if(wrap&&wrap.classList.contains('active'))syyPostFrame(frame,{action:'PAGE_ACTIVATED'});},{once:true});}
+    if(frame?.dataset.ready==='true')syyPostFrame(frame,{action:'PAGE_ACTIVATED'});
   }
 
   /* ═══ ⌘K ═══ */
@@ -941,10 +982,16 @@
     DASH.catalogPreview=true;DASH.products=products;allProducts=products;
     DASH.catalogPreviewFailed=!!failed;
     dashRenderCatalogPreview();
-    if(!failed)document.getElementById('lastUpdated').textContent='สินค้า '+products.length.toLocaleString()+' รายการพร้อมแล้ว · กำลังโหลดประวัติและสรุปยอด';
+    if(!failed){
+      const amount=products.reduce((sum,p)=>sum+num(p.currentStock)*num(p.costPrice),0);
+      const first=document.querySelector('#dashKpiRow .dash-kpi:first-child .dash-placeholder');
+      if(first){first.textContent=money(amount);first.className='dash-kpi-val';first.removeAttribute('style');}
+      dashUpdateSidebarBadges();
+    }
+    if(!failed)document.getElementById('lastUpdated').textContent='สินค้า '+products.length.toLocaleString()+' รายการพร้อมแล้ว';
   }
   function dashRenderCatalogPreview(){
-    var failed=DASH.catalogPreviewFailed, pending=failed?'โหลดประวัติไม่สำเร็จ':'กำลังโหลด';
+    var failed=DASH.catalogPreviewFailed, pending=failed?'โหลดประวัติไม่สำเร็จ':null;
     var query=(DASH.search||'').trim().toLowerCase();
     if(query!==DASH.previewQuery){DASH.previewQuery=query;DASH.previewPage=1;}
     if(DASH.previewSource!==DASH.products){
@@ -955,10 +1002,10 @@
     var pages=Math.max(1,Math.ceil(rows.length/50));
     DASH.previewPage=Math.max(1,Math.min(pages,DASH.previewPage||1));
     var offset=(DASH.previewPage-1)*50;
-    var cells=function(value){return '<td style="padding:10px 14px">'+esc(value)+'</td>';};
+    var cells=function(value){return '<td style="padding:10px 14px">'+(value===null?'<span class="sk" aria-hidden="true"></span>':esc(value))+'</td>';};
     document.getElementById('dashHealthBody').innerHTML=rows.slice(offset,offset+50).map(function(p){
       return '<tr>'+cells(p.productCode)+cells(p.productName)+cells(p.categoryName||'')+cells(num(p.currentStock))+cells(num(p.minStock))+
-        cells(pending)+cells('฿'+Math.round(num(p.currentStock)*num(p.costPrice)).toLocaleString())+cells(pending)+cells(failed?pending:'กำลังโหลดประวัติ')+
+        cells(pending)+cells('฿'+Math.round(num(p.currentStock)*num(p.costPrice)).toLocaleString())+cells(pending)+cells(pending)+
         '<td><button class="btn btn-icon view" title="ดูข้อมูล" onclick="openView(\''+escJs(p.productCode)+'\')">🔍</button></td></tr>';
     }).join('')||emptyStateHtml(DASH_COLS.length,{title:query?'ไม่พบสินค้าที่ค้นหา':'ยังไม่มีข้อมูลสินค้า'});
     document.getElementById('dashHealthTabs').textContent='สินค้าทั้งหมด · ตัวกรองจากประวัติยังไม่พร้อม';
@@ -973,7 +1020,7 @@
     if(DASH.loaded||DASH.restoredCatalogSection&&DASH.catalogEpoch===dashCatalogEpoch()){callApi('getDashboardBootstrap',[options],success,failure);return;}
     var started=performance.now();
     DASH.restoredCatalogSection=null;
-    callApi('getAllProducts',[{compact:true}],function(products,info){
+    callApi('getAllProducts',[{compact:true,includeImageStatus:true}],function(products,info){
       if(!Array.isArray(products)){failure({message:'รูปแบบข้อมูลสินค้าไม่ถูกต้อง'});return;}
       var renderStarted=performance.now();
       dashCatalogPreview(products);
@@ -1067,7 +1114,7 @@
   //   บันทึกสินค้าไม่ได้สร้างรายการ Stock_Movements และไม่กระทบ Purchase_Orders เลย จึงอ่านแค่
   //   Master_Products ใหม่พอ แล้วคำนวณ badge/กราฟซ้ำจาก movements ที่มีอยู่แล้วในเครื่อง (ไม่อ่านซ้ำ)
   function refreshDashboardProductsOnly(){
-    callApi('getAllProducts', [{compact:true}], function(products){
+    callApi('getAllProducts', [{compact:true,includeImageStatus:true}], function(products){
       DASH.products = products||[];
       allProducts = DASH.products;
       if(DASH.loaded){ dashBuildAggregates(); dashRenderAll(); }
@@ -1990,6 +2037,8 @@
       document.getElementById('backupScheduleStatus').textContent=schedule.duplicate?'พบทริกเกอร์ซ้ำ กรุณาตั้งค่าใหม่':schedule.enabled?'เปิดใช้งานอัตโนมัติแล้ว · ประมาณ 22:00 เวลาไทย':'ยังไม่ได้เปิดใช้งานอัตโนมัติ · กดตั้งค่าก่อน';
       if(statusOnly===true){if(captureFinished||(!job&&!retention))loadBackupList();return;}
       if(!files||!files.length){ el.innerHTML='<div class="empty-state"><div class="ic">📭</div><div class="ti">'+(job?'ยังไม่มีชุดที่สำรองครบ · งานกำลังดำเนินต่อ':'ยังไม่มีไฟล์สำรอง')+'</div></div>'; return; }
+      const latest=files.find(f=>f.kind==='full'||f.kind==='incremental');
+      if(latest)document.getElementById('backupScheduleStatus').textContent+=' · สำรองล่าสุด '+thDate(latest.date,true)+' น. · พบรายการไฟล์ใน Manifest';
       el.innerHTML=files.map(function(f){
         return '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line-soft);font-size:13px">'+
           '<div><div style="font-weight:600;color:var(--ink)">'+esc(thDate(f.date,true))+' น.</div>'+
@@ -2034,7 +2083,8 @@
   var LOG_LABEL={save:'บันทึก',update:'อัปเดต',delete:'ลบ'};
   function renderLog(){
     var f=document.getElementById('logFilter').value;
-    var rows=f?logCache.filter(function(r){return r.action===f;}):logCache;
+    const q=document.getElementById('logQuery').value.trim().toLowerCase();
+    const rows=logCache.filter(r=>(!f||r.action===f)&&(!q||[r.username,r.label,r.docId].some(v=>String(v||'').toLowerCase().includes(q))));
     var tb=document.getElementById('logBody');
     syyLogGrid(tb,logCache,rows,LOG_LABEL);
     if(!rows.length){ tb.innerHTML=emptyStateHtml(6,{title:'ไม่พบข้อมูล'}); return; }

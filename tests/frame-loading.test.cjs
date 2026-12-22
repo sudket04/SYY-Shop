@@ -5,7 +5,7 @@ function fixture(state,expired=false,unavailable=false){
  function add(map,name,fn){if(!map.has(name))map.set(name,new Set());map.get(name).add(fn);}
  function remove(map,name,fn){map.get(name)?.delete(fn);}
  const parent={location:{origin:'https://script.google.com'},postMessage:(data,origin)=>messages.push({data,origin})};parent.parent=parent;
- const document={readyState:state,addEventListener:(name,fn)=>add(docEvents,name,fn),removeEventListener:(name,fn)=>remove(docEvents,name,fn),querySelector:selector=>({content:selector.includes('session-state')?(unavailable?'unavailable':expired?'expired':''):selector.includes('parent-origin')?'':'fixture-channel-123456'})};
+ const document={readyState:state,addEventListener:(name,fn)=>add(docEvents,name,fn),removeEventListener:(name,fn)=>remove(docEvents,name,fn),querySelector:selector=>({content:selector.includes('session-state')?(unavailable==='ticket'?'ticket':unavailable?'unavailable':expired?'expired':''):selector.includes('parent-origin')?'':'fixture-channel-123456'})};
  const window={parent,addEventListener:(name,fn)=>add(winEvents,name,fn),removeEventListener:(name,fn)=>remove(winEvents,name,fn)};
  const c={document,window,location:{origin:'https://fixture-script.googleusercontent.com'},URL,setTimeout:(fn,ms=0)=>{const task={fn,ms};tasks.push(task);return task;},clearTimeout:task=>{if(task)task.cancelled=true;}};
  vm.createContext(c);vm.runInContext(script,c);
@@ -44,4 +44,17 @@ test('a validated parent-origin hint reaches the shell across cross-origin wrapp
  events.forEach(fn=>fn({source:shell,origin:'https://shell-script.googleusercontent.com',data:{action:'PAGE_ACK',channel:'old-channel'}}));
  events.forEach(fn=>fn({source:shell,origin:'https://shell-script.googleusercontent.com',data:{action:'PAGE_ACK',channel:'fixture-channel-123456'}}));
  const after=messages.length;c.SYYFrameBridge.post({action:'MASTER_DELTA'});assert.equal(messages.length,after+1);assert.equal(messages.at(-1).to,'shell');
+});
+
+test('an evicted navigation ticket allows only one automatic retry and no account retry',()=>{
+ const f=fixture('complete',false,'ticket');f.flush();
+ assert.equal(f.messages[0].data.action,'PAGE_UNAVAILABLE');
+ assert.equal(f.messages[0].data.code,'TICKET_UNAVAILABLE');
+ const shell=fs.readFileSync('index.html','utf8'),retries=[],errors=[];
+ const frame={syyDelayed:code=>errors.push(code)};
+ const ctx=vm.createContext({syyOpenFrame:(target,retry,renewal)=>{target.syyTicketRetried=renewal;retries.push([retry,renewal]);}});
+ vm.runInContext(shell.slice(shell.indexOf('function syyFrameUnavailable('),shell.indexOf('function syyOpenFrame(')),ctx);
+ ctx.syyFrameUnavailable(frame,'AUTH_UNAVAILABLE');
+ ctx.syyFrameUnavailable(frame,'TICKET_UNAVAILABLE');ctx.syyFrameUnavailable(frame,'TICKET_UNAVAILABLE');
+ assert.deepEqual(retries,[[true,true]]);assert.deepEqual(errors,['AUTH_UNAVAILABLE','TICKET_UNAVAILABLE']);
 });

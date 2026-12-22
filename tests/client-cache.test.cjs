@@ -1,7 +1,7 @@
 // Business caches against fake browser/Apps Script services; no production access.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const {setup,plain}=require('./support/services.cjs');
-const source=fs.readFileSync('Shared.html','utf8');
+const source=fs.readFileSync('Shared.html','utf8'),service=fs.readFileSync('DataService.html','utf8');
 test('frame messages address each actual ancestor origin once, including Google wrapper frames',()=>{
  const calls=[],appOrigin='https://fixture-script.googleusercontent.com',wrapperOrigin='https://script.google.com';
  const top={location:{origin:wrapperOrigin},postMessage:(data,origin)=>calls.push({at:'top',origin,data})};top.parent=top;
@@ -17,6 +17,18 @@ test('shell never posts to an unbound Google wrapper or an untrusted child origi
  const frame={dataset:{channel:'fixture-channel-123456'},contentWindow:{postMessage:()=>{throw Error('Wrapper must not receive app payload');}}};
  c.syyPostFrame(frame,{action:'PAGE_ACTIVATED'});frame.syyReceiver={postMessage:(data,origin)=>calls.push({data,origin})};frame.syyOrigin='https://evil.invalid';c.syyPostFrame(frame,{action:'PAGE_ACTIVATED'});assert.equal(calls.length,0);
  frame.syyOrigin=c.location.origin;c.syyPostFrame(frame,{action:'PAGE_ACTIVATED'});assert.equal(calls.length,1);assert.equal(calls[0].origin,c.location.origin);assert.equal(calls[0].data.channel,frame.dataset.channel);
+});
+test('only the active profile frame channel can request its return to home',()=>{
+ const origin='https://fixture-script.googleusercontent.com';
+ const profile={id:'iframe-profile',dataset:{channel:'profile-channel-1234'},contentWindow:{}};
+ const products={id:'iframe-products',dataset:{channel:'products-channel-1234'},contentWindow:{}};
+ const c={URL,location:{origin},document:{querySelectorAll:()=>[profile,products]}};
+ vm.runInNewContext(source.slice(source.indexOf('function syyMessageOriginAllowed'),source.indexOf('/* Calendar dates')),c);
+ const event=(frame,source)=>({origin,source,data:{action:'OPEN_HOME',channel:frame.dataset.channel}});
+ assert.equal(c.syyTrustedChildMessage(event(products,products.contentWindow)),false);
+ assert.equal(c.syyTrustedChildMessage(event(profile,products.contentWindow)),false);
+ assert.equal(c.syyTrustedChildMessage(event(profile,profile.contentWindow)),true);
+ assert.equal(profile.syyReceiver,profile.contentWindow);
 });
 function freshness(){
  let now=1000000,reloads=0;const events={};
@@ -50,8 +62,8 @@ function browser(){
   swyError:()=>{},esc:x=>x,syyErrorMessage:e=>e.message,setTimeout:fn=>timers.push(fn),document:{addEventListener:()=>{},querySelectorAll:()=>[]},window:{addEventListener:(name,fn)=>{events[name]=fn;}},
   syyCallApiRaw:(fn,args,ok,fail,transport)=>calls.push({fn,args,ok,fail,transport})};
  vm.createContext(c);
- vm.runInContext(source.slice(source.indexOf('var syyReadPool='),source.indexOf('// A browser timeout')),c);
- vm.runInContext(source.slice(source.indexOf('// Bounded business-data cache.'),source.indexOf('/* UI state is local')),c);
+ vm.runInContext(service.slice(service.indexOf('var syyReadPool='),service.indexOf('// A browser timeout')),c);
+ vm.runInContext(service.slice(service.indexOf('// Bounded business-data cache.'),service.indexOf('</script>')),c);
  return {c,calls,storage,events,tick(ms){now+=ms;},flush(){while(timers.length)timers.shift()();},identity(value){id=value;},read(fn,args=[],opts){let value,error;c.callApi(fn,args,x=>value=x,e=>error=e,opts);return {get value(){return value;},get error(){return error;}};},complete(data,version='v1'){const last=calls.at(-1);last.ok({__syyCache:1,data,version});}};
 }
 test('ten identical reads make one RPC; callbacks receive isolated snapshots',()=>{
@@ -305,3 +317,21 @@ test('compact catalog disk cache strictly bounds columns, cardinality and values
  assert.deepEqual(plain(b.c.syyReadPolicy('getTaxInvoicePageData',[2569,{deferSections:true}]).scopes),['Master_Tax_Invoice']);assert.deepEqual(plain(b.c.syyReadPolicy('getPurchaseOrderPageData',[{section:'history'}]).scopes),['Purchase_Orders','Master_Vendors']);
 });
 
+
+test('sibling menus reuse one current catalog, isolate drafts and respect invalidation, identity and projection',()=>{
+ const a=browser(),pool=a.c.syyReadPool;
+ const sibling=()=>{const b=browser();b.c.window.parent={AUTH_TOKEN:a.c.AUTH_TOKEN,syyReadPool:pool};return b;};
+ const lean=[{compact:true}],rich=[{compact:true,includeImageStatus:true}];
+ const first=a.read('getAllProducts',rich);
+ a.complete({catalogFormat:1,fields:['productCode','currentStock','hasImage'],rows:[['P1',10,true]]});
+ first.value[0].currentStock=0;
+ const b=sibling(),r=b.read('getAllProducts',lean);b.flush();
+ assert.equal(b.calls.length,0);assert.equal(r.value[0].currentStock,10);
+ assert.equal('hasImage' in r.value[0],false);
+ const other=sibling();other.identity({owner:'bob',role:'viewer'});other.read('getAllProducts',lean);assert.equal(other.calls.length,1);
+ const expired=sibling();expired.tick(31000);expired.read('getAllProducts',lean);assert.equal(expired.calls.length,1);
+ a.c.syyInvalidateReadScopes(['Master_Products']);
+ const fresh=sibling();fresh.read('getAllProducts',lean);assert.equal(fresh.calls.length,1);
+ fresh.complete({catalogFormat:1,fields:['productCode','currentStock'],rows:[['P1',9]]});
+ const products=sibling();products.read('getAllProducts',rich);assert.equal(products.calls.length,1);
+});

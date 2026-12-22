@@ -260,13 +260,13 @@
       <div class="quote-year">
         <label for="listYearSelect">📅 แสดงข้อมูลปี:</label>
         <select id="listYearSelect" class="form-control" onchange="onListYearChange()"><option value="all">ทุกปี</option></select>
-        <span id="listYearLoadingBadge" style="display:none;color:var(--primary)">⏳ กำลังโหลด...</span>
+        <span id="listYearLoadingBadge" style="display:none;color:var(--primary)"></span>
       </div>
     </div>
     <div class="tab-panel active" id="panelList">
       <div class="card">
         <div class="toolbar quote-list-toolbar">
-          <span class="count" id="recordCount" role="status">กำลังโหลด...</span>
+          <span class="count" id="recordCount" role="status"></span>
           <div id="statusFilterBar"></div>
         </div>
         <div class="xlf-filter-summary" id="xlfSummary">
@@ -279,7 +279,7 @@
               <th class="text-center">#</th><th>เลขที่ใบเสนอราคา</th><th>ลูกค้า</th><th>วันที่</th><th>ยืนราคาถึง</th><th class="text-right">ยอดสุทธิ</th>
               <th class="text-center">สถานะ</th><th class="text-center">จัดการ</th>
             </tr></thead>
-            <tbody id="listBody"><tr><td colspan="8">⏳ กำลังโหลด...</td></tr></tbody>
+            <tbody id="listBody"><tr><td colspan="8"></td></tr></tbody>
           </table>
         </div>
       </div>
@@ -458,6 +458,9 @@
 
 <?!= include_('UiSystem'); ?>
 <?!= include_('Shared'); ?>
+<?!= include_('Loading'); ?>
+<?!= include_('DataService'); ?>
+<?!= include_('TableManager'); ?>
 <?!= include_('XLFilter'); ?>
 <script>
 var AUTH_TOKEN  = "<?= authToken ?>";

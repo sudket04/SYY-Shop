@@ -137,10 +137,12 @@ function setup(options={}){
     LockService:{getScriptLock:()=>({tryLock:()=>!c.lockBusy,waitLock(){if(c.lockBusy)throw Error('busy');},releaseLock(){}}),getUserLock:()=>({tryLock:()=>!c.backupBusy,releaseLock(){}})},
     UrlFetchApp:{fetch,fetchAll:requests=>requests.map(r=>c.UrlFetchApp.fetch(r.url,r))},
     DriveApp:{Access:{PRIVATE:'PRIVATE',ANYONE_WITH_LINK:'LINK'},Permission:{VIEW:'VIEW'},getFileById:id=>{if(!files.has(id))throw Error('Missing file');return files.get(id);},getFolderById:id=>folders.get(id),getFoldersByName:n=>iterator([...folders.values()].filter(f=>f.name===n)),createFolder:makeFolder,continueFileIterator:continueDriveIterator,continueFolderIterator:continueDriveIterator},
+    HtmlService:{createHtmlOutputFromFile:name=>({getContent:()=>require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../../',name+'.html'),'utf8')})},
     ScriptApp:{getOAuthToken:()=> 'mock',getService:()=>({getUrl:()=> 'https://example.invalid/shop'})},
     Session:{getEffectiveUser:()=>owner,getActiveUser:()=>owner},MimeType:{PLAIN_TEXT:'text/plain'},MailApp:{sendEmail(){}}
   });
   for(const {name,source} of readBackendSources())vm.runInContext(source,c,{filename:name});
+  c.gatewayFunctions_();
   c.BACKUP_FOLDER_ID=''; // Fixtures never target the user's actual Drive destination.
   if(options.legacyBackup)vm.runInContext('backupAllDataToBackup_ = '+require('./legacy-backup.cjs').toString(),c);
   c.readTime='2026-10-11T05:10:00.000Z';c.logActivity_=()=>{};
