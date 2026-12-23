@@ -192,7 +192,9 @@ async function main(){
   assert.equal(reads.Stock_Movements-(before.Stock_Movements||0),1200);
   const timing=await dashboard.evaluate(()=>({preview:syyCacheStats.views['dashboard-first-usable']?.last,full:syyCacheStats.views.dashboard?.last,rpc:syyCacheStats.byApi.getDashboardBootstrap?.samples.at(-1)}));
   assert.equal(timing.preview.rows,10000);assert.equal(timing.full.rows,10000);
-  assert.equal(timing.rpc.movementHttpRequests,1);assert.equal(timing.rpc.poHttpRequests,0);
+  assert.equal(timing.rpc.movementHttpRequests,1);assert.equal(timing.rpc.poHttpRequests,1);
+  assert.equal(await dashboard.evaluate(()=>Array.isArray(DASH.pendingOrders)),true);
+  assert.equal(await dashboard.locator('#ex-main .metric').count(),4);
   for(const field of ['queueMs','transportMs','authMs','operationMs','movementHttpMs','decodeMs'])assert(Number.isFinite(timing.rpc[field])&&timing.rpc[field]>=0,field);
   const transport=requests.findLast(item=>item.fn==='getDashboardBootstrap');
   assert.match(transport.traceId,/^[a-z0-9-]{8,64}$/i);

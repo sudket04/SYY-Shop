@@ -86,6 +86,7 @@ module.exports=async function({check,pageFor,output}){
   });
   await check('Grid: dashboard full Excel retains product references and numeric amounts without another request',async()=>{
     const p=await pageFor('index.html');
+    await p.locator('#dashMode').click();
     const count=await p.evaluate(()=>apiCalls.length);
     await p.click('#btnDashExport');
     const d=p.locator('dialog.syy-grid-dialog');

@@ -28,7 +28,7 @@ window.fixtureInvoice={id:'TX1',invoiceNo:'SYY 0001/10/69',invoiceDate:'2026-10-
 window.respond=function(fn,args){
  if(fn==='getPageTickets')return Object.fromEntries([...document.querySelectorAll('iframe[data-src]')].map(frame=>[frame.id.slice(7),'fixture-next-'+frame.id]));
  if(fn==='getThaiAddressData')return [['กรุงเทพมหานคร',[['เขตพระนคร',[['พระบรมมหาราชวัง',10200]]]]]];
- if(fn==='getDashboardBootstrap')return {products:[fixtureProduct],movements:[],poVendorMap:{},serverTime:'2026-10-11T05:00:00Z'};
+ if(fn==='getDashboardBootstrap')return {products:[fixtureProduct],movements:[],pendingOrders:[],poVendorMap:{},serverTime:'2026-10-11T05:00:00Z'};
  if(fn==='getDashboardDelta')return {success:true,productStocks:[],movements:[],serverTime:'2026-10-11T05:01:00Z'};
  if(['getBrands','getCategories','getVendorsFull','getCustomersFull','getCarsFull','getAllUsers','getActivityLog'].includes(fn))return [];
  if(fn==='getStockMovements')return fixtureMovements;
@@ -264,6 +264,52 @@ async function main(){
       }
       assert.deepEqual(errors,[],file);await p.close();
     }
+  });
+  await check('Dashboard executive reconciles net sales and partial deliveries, restricts viewer and supports mobile',async()=>{
+    const p=await pageFor('index.html','staff');
+    assert.equal(await p.locator('#ex-top nav button').count(),4);
+    await p.evaluate(()=>{
+      const ts=new Date(),timestamp=ts.toISOString();
+      const line={type:'OUT',docNo:'OLD',billNo:'SI-original',productCode:'P1',timestamp,ts,qty:3,unitPrice:120,costPrice:75,reason:'ขายหน้าร้าน',issueStatus:'cancelled'};
+      const po={poId:'PO-001',status:'PartiallyReceived',vendorName:'Vendor',vendorId:'V',orderDate:businessDate(),items:[{productCode:'P1',qty:8,receivedQty:5,costPrice:60}]};
+      DASH.products=[{...fixtureProduct,productName:'<img onerror=alert(1)>',minStock:20,currentStock:10,costPrice:999,vendorName:'Vendor',vendorId:'V'}];
+      DASH.pendingOrders=[po];DASH.movements=[line,{...line,docNo:'REV',qty:-3,reversal:true,billCountDelta:-1},
+        {...line,issueStatus:'active',docNo:'NEW',billNo:'SI-new',qty:2,reason:'ขาย Online'},
+        {...line,docNo:'IN',type:'IN',refNo:'PO-001',costPrice:60,qty:2}];
+      const old=respond;respond=(fn,args)=>fn==='getPurchaseOrderPageData'?{purchaseOrders:[po],pageInfo:{hasMore:false}}:old(fn,args);
+      apiCalls=[];dashBuildAggregates();dashRenderAll();
+    });
+    const click=action=>p.locator('#syy-exec [data-do="'+action+'"]').first().click({timeout:3500});
+    assert.deepEqual(await p.locator('#syy-exec .big').allTextContents(),['฿240','฿90','37.5%','฿9,990']);
+    assert.equal(await p.locator('#syy-exec img').count(),0);
+    await p.locator('#syy-exec [data-field="period"]').selectOption('7');
+    await p.locator('#ex-start').fill(await p.evaluate(()=>businessDate()));
+    await p.locator('#ex-main button[type="submit"]').click();
+    assert.equal(await p.locator('#ex-plot [data-dot]').count(),12);
+    await click('slice:0');await click('clear-day');await click('tab:0');
+    await click('ranking');await click('product:0');await click('back');await click('back');
+    await click('period:0');assert.equal(await p.locator('#ex-plot [data-dot]').count(),12);
+    await click('sales');await p.locator('#ex-search').fill('SI-new');
+    await p.locator('#ex-table button',{hasText:'SI-new'}).click({timeout:3000});
+    assert.match(await p.locator('#ex-main').innerText(),/฿150/);
+    await click('back');await click('tab:2');await click('incoming:0');
+    assert.match(await p.locator('#ex-main').innerText(),/เสนอซื้อ 7 ชิ้น/);
+    await click('back');await click('tab:0');
+    for(const width of [1440,1024,736,390,320]){
+      await p.setViewportSize({width,height:900});
+      const m=await p.evaluate(()=>{const x=document.getElementById('syy-exec');return [x.scrollWidth,x.clientWidth,document.documentElement.scrollWidth,innerWidth]});
+      if(m[0]>m[1]+1||m[2]>m[3]+1)assert.fail(JSON.stringify([m,await p.evaluate(()=>[...document.querySelectorAll('#syy-exec *')].filter(e=>e.getBoundingClientRect().right>innerWidth).map(e=>[e.nodeName,e.className,e.clientWidth]).slice(0,16))]));
+    }
+    assert.equal(await p.evaluate(()=>apiCalls.length),0);
+    await click('tab:3');await p.waitForFunction(()=>document.querySelector('#ex-main').innerText.includes('฿120'));
+    await click('order:0');assert.match(await p.locator('#ex-main').innerText(),/฿180/);
+    await click('tab:0');await p.evaluate(()=>{DASH.movements[2].hasCostPrice=false;dashBuildAggregates();dashRenderAll()});
+    assert.equal(await p.locator('#syy-exec .big').nth(1).innerText(),'—');
+    assert.deepEqual(p.errors,[]);await p.close();
+    const viewer=await pageFor('index.html','viewer');
+    assert.equal(await viewer.locator('#ex-top nav button').count(),3);
+    assert.equal(await viewer.locator('#syy-exec [data-do^="po:"]').count(),0);
+    assert.deepEqual(viewer.errors,[]);await viewer.close();
   });
   await check('Loading resilience: Dashboard exposes authenticated stock rows while historical analytics are pending',async()=>{
     const p=await pageFor('index.html');await p.evaluate(()=>{
@@ -2178,6 +2224,8 @@ async function main(){
     await p.evaluate(()=>{apiFailure='getAllProducts';apiPending[0]();});assert.equal(await p.locator('#dashHealthBody td').getAttribute('colspan'),'10');assert.equal(await p.locator('#homeScreen .sk').count(),0);assert.equal(await p.locator('#btnRefresh').isEnabled(),true);
     await p.evaluate(()=>{apiFailure='';apiHold='';const transport=callApi;callApi=(fn,args,ok,fail,opts)=>transport(fn,args,data=>ok(data,{notModified:true}),fail,opts);dashLoad();});await p.waitForFunction(()=>DASH.loaded&&!DASH.loading);
     assert.equal(await p.locator('#dashKpiRow .dash-kpi').count(),4);assert.equal(await p.locator('#homeScreen .sk').count(),0);assert.equal(await p.locator('#btnDashExport').isEnabled(),true);
+    await p.locator('#dashMode').click();
+    assert.equal(await p.locator('#dashKpiRow').isVisible(),true);
     for(const [width,cols] of [[1440,4],[900,2],[390,1]]){await p.setViewportSize({width,height:950});assert.equal(await p.locator('#dashKpiRow').evaluate(x=>getComputedStyle(x).gridTemplateColumns.split(' ').length),cols);assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await p.screenshot({path:path.join(output,'dashboard-ready-'+width+'-2026-10-19.png'),fullPage:true});}
     assert(await p.evaluate(()=>syyCacheStats.views.dashboard.last.rows===1));assert.deepEqual(p.errors,[]);await p.close();
   });
@@ -2190,7 +2238,7 @@ async function main(){
     await p.evaluate(()=>{apiFailure='';apiHold='';syyDrafts.product.adapter.restore(syyLocalGet('draft','product'));});await p.locator('#productModal.active').waitFor();assert.equal(await p.locator('#inp_productName').inputValue(),'Unsaved product');assert.equal(await p.locator('#inp_brandId').inputValue(),'B1');assert.equal(await p.evaluate(()=>apiCalls.some(x=>/^(save|issue|commit)/.test(x.fn))),false);assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Dashboard renders only fifty of ten thousand matching rows while search, totals and later-page refresh use the entire data set without RPCs',async()=>{
-    const p=await pageFor('index.html');await p.evaluate(()=>{
+    const p=await pageFor('index.html');await p.locator('#dashMode').click();await p.evaluate(()=>{
       apiCalls=[];DASH.products=Array.from({length:10000},(_,i)=>({...fixtureProduct,id:'P'+String(i).padStart(5,'0'),productCode:'P'+String(i).padStart(5,'0')}));allProducts=DASH.products;DASH.tab='all';DASH.sortKey='code';DASH.sortDir='asc';dashBuildAggregates();dashRenderAll();
     });assert.equal(await p.locator('#dashHealthBody tr').count(),50);assert.equal(await p.evaluate(()=>DASH._sortedRows.length),10000);assert.match(await p.locator('#dashHealthFoot').innerText(),/10,?000/);
     await p.locator('#dashHealthNext').click();assert.equal(await p.evaluate(()=>DASH.healthPage),2);assert.match(await p.locator('#dashHealthBody tr:first-child').innerText(),/P00050/);await p.evaluate(()=>dashRenderAll());assert.equal(await p.evaluate(()=>DASH.healthPage),2);

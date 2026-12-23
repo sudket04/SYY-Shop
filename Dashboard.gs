@@ -107,7 +107,13 @@ function buildPoVendorMapForMovements_(movements, includeVendorMap, returnVendor
     }
     return out;
   });
-  movements.forEach(function(m){var record=Object.prototype.hasOwnProperty.call(records,m.refNo)?records[m.refNo]:null;if(m.type==='IN'&&record&&m.costPrice===null&&Object.prototype.hasOwnProperty.call(record.costs,m.productCode))m.costPrice=record.costs[m.productCode];});
+  movements.forEach(function(m){
+    var record=Object.prototype.hasOwnProperty.call(records,m.refNo)?records[m.refNo]:null;
+    if(m.type==='IN'&&record&&m.costPrice===null&&Object.prototype.hasOwnProperty.call(record.costs,m.productCode)){
+      m.costPrice=record.costs[m.productCode];
+      m.hasCostPrice=true;
+    }
+  });
   if(includeVendorMap===false)return {};
   if(returnVendorIds)return records;
   var vendors=buildVendorMap_(),out=Object.create(null);Object.keys(records).forEach(function(id){var record=records[id];out[id]=(vendors[record.vendorId]||{}).Vendor_name||record.vendorId;});
@@ -122,6 +128,28 @@ function dashboardCatalogVersion_(){
   try{if(CacheService.getScriptCache().get(collectionCacheBaseKey_('Master_Products')+'__disabled'))return null;
     return readCacheVersion_(PRODUCT_CATALOG_SCOPES.slice(1))+'|'+(PropertiesService.getScriptProperties().getProperty('cache_structure_products')||'0');
   }catch(ignored){return null;}
+}
+// Only open quantities are needed on the overview. Keep vendor contacts and
+// the closed PO history out of the first paint. null means unavailable.
+function dashboardPendingOrders_(options){
+  var session=validatedGatewaySession_&&validatedGatewaySession_.session;
+  if(!options.executive||!session||['staff','admin'].indexOf(session.role)<0)return null;
+  try {
+    return cachedReadResult_('dashboard-open-po-v1',['Purchase_Orders'],60000,function(){
+      var started=Date.now(),orders;
+      try{orders=getPendingPurchaseOrderSummary_().orders;}
+      finally{recordDashboardHttp_('po',started,1);}
+      return Object.keys(orders).map(function(id){
+        var o=orders[id];
+        return {poId:id,vendorId:o.vendorId,orderDate:o.orderDate,status:o.status,items:o.items.map(function(line){
+          return {productCode:line.productCode,productName:line.productName,qty:line.qty,receivedQty:line.receivedQty||0,costPrice:line.costPrice};
+        })};
+      });
+    },options.force===true);
+  }catch(error){
+    console.warn('Dashboard pending orders unavailable');
+    return null;
+  }
 }
 function dashboardBootstrap_(options){
   options=options||{};var now=new Date(),current=Number(businessDate_().slice(0,4)),year=Number(options.year)||current;
@@ -147,7 +175,7 @@ function dashboardBootstrap_(options){
   if(dataVersion!==null&&dataVersion!==readCacheVersion_(PRODUCT_CATALOG_SCOPES))throw new Error('ข้อมูลสินค้าเปลี่ยนระหว่างโหลด กรุณาลองใหม่');
   var catalogExpiry=clientReadExpiry_(PRODUCT_CATALOG_SCOPES,300000),section=reuse?options.catalogSection:dataVersion===null?undefined:{version:dataVersion,loadedAt:Math.min(Date.now(),catalogExpiry-300000)};
   var poVendorMap=buildPoVendorMapForMovements_(snapshot.movements,options.includePoVendorMap);
-  return {products:products,catalogSection:section,catalogVersion:catalogVersion,catalogExpiresAt:catalogExpiry,movements:options.compactMovements?packDashboardMovements_(snapshot.movements):snapshot.movements,poVendorMap:poVendorMap,bounded:true,year:year,rangeStart:start,healthRangeStart:healthStart,serverTime:snapshot.serverTime,snapshotLoadedAt:snapshot.snapshotLoadedAt};
+  return {pendingOrders:dashboardPendingOrders_(options),products:products,catalogSection:section,catalogVersion:catalogVersion,catalogExpiresAt:catalogExpiry,movements:options.compactMovements?packDashboardMovements_(snapshot.movements):snapshot.movements,poVendorMap:poVendorMap,bounded:true,year:year,rangeStart:start,healthRangeStart:healthStart,serverTime:snapshot.serverTime,snapshotLoadedAt:snapshot.snapshotLoadedAt};
 }
 
 function dashboardDelta_(sinceIso,options) {

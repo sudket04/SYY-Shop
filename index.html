@@ -218,6 +218,7 @@
       <b id="crumbPage">Dashboard สต๊อก</b>
     </div>
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap" id="headActions">
+      <button type="button" class="btn btn-ghost" id="dashMode" onclick="executiveDashboard.toggle()">รายงานสต๊อก</button>
       <div class="dash-gran" id="dashGranBar"></div>
       <select class="dash-picksel" id="dashYearSel" onchange="dashOnYearSel(this.value)"></select>
       <select class="dash-picksel" id="dashCtxSel" onchange="dashOnCtxSel(this.value)" style="display:none;min-width:112px"></select>
@@ -232,6 +233,7 @@
   <div class="content">
     <!-- ─── HOME ─── -->
     <div id="homeScreen">
+      <?!= include_('ExecutiveDashboard'); ?>
 
       <div>
         <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:9px;flex-wrap:wrap">
@@ -679,6 +681,9 @@
     }
     if(d.action==='PAGE_DATA_READY'){if(readyFrame)syyFrameTrace(readyFrame,'data-ready');return;}
     if(d.action==='PAGE_DATA_ERROR'){if(readyFrame)syyFrameTrace(readyFrame,'data-error',d.code);return;}
+    if(d.action==='REFRESH_STOCK_FULL'||d.action==='STOCK_DELTA'||d.action==='CACHE_INVALIDATED'&&Array.isArray(d.scopes)&&d.scopes.some(function(s){return s==='Purchase_Orders'||s==='Stock_Movements';})){
+      DASH.refreshOnReturn=true;
+    }
     if(d.action==='CACHE_INVALIDATED'){syyInvalidateReadScopes(d.scopes,false);broadcastDataDelta(d,d.channel);}
     else if(d.action==='PRODUCT_DELTA'){syyInvalidateReadScopes(['Master_Products','Product_Images'],false);applyDashboardProductDelta(d.product,d.deleted);broadcastDataDelta(d,d.channel); }
     else if(d.action==='STOCK_DELTA'){syyInvalidateReadScopes(['Master_Products','Stock_Movements'],false);forwardStockDeltaToProducts(d.productStocks,d.channel); }
@@ -887,7 +892,10 @@
     var frame=document.getElementById('iframe-'+id);
     if(frame && !frame.src && frame.dataset.src && !frame.syyStatus)syyOpenFrame(frame,false);
     else syyPresentPage(id);
-    if(id==='home'&&!DASH.loaded&&!DASH.loading)dashLoad();
+    if(id==='home'&&DASH.refreshOnReturn){
+      DASH.refreshOnReturn=false;
+      dashLoad();
+    }else if(id==='home'&&!DASH.loaded&&!DASH.loading)dashLoad();
     if(frame?.dataset.ready==='true')syyPostFrame(frame,{action:'PAGE_ACTIVATED'});
   }
 
@@ -995,6 +1003,7 @@
   var DASH_CAT_PALETTE=['#005088','#0a6fb8','#2a8fd4','#5ba9de','#7cb3d4','#93c5fd','#b6d7ef'];
 
   function dashInitialState(failed){
+    executiveDashboard.initial(failed);
     dashRenderPeriodControls();dashRenderHealthHead(true);
     document.getElementById('dashPeriodLabel').textContent=dashPeriod().periodLabel;
     document.getElementById('dashChartTitle').textContent=dashPeriod().chartTitle;
@@ -1083,7 +1092,7 @@
     dashLoadingState(true);
     var started=performance.now(),hadData=DASH.loaded;
     var requestedYear=DASH.year;
-    dashRequestBootstrap({year:requestedYear,force:force===true,compactCatalog:true,compactMovements:true,includePoVendorMap:false,catalogSection:DASH.loaded?DASH.catalogSection:DASH.restoredCatalogSection}, function(data, readInfo){
+    dashRequestBootstrap({year:requestedYear,executive:true,force:force===true,compactCatalog:true,compactMovements:true,includePoVendorMap:false,catalogSection:DASH.loaded?DASH.catalogSection:DASH.restoredCatalogSection}, function(data, readInfo){
       try{
       var held=DASH.loaded?DASH.catalogSection:DASH.restoredCatalogSection;
       if(!data||!Array.isArray(data.movements)||(!Array.isArray(data.products)&&!(Array.isArray(DASH.products)&&held&&data.catalogSection&&held.version===data.catalogSection.version&&held.loadedAt===data.catalogSection.loadedAt))){syyInvalidateReadScopes(['Master_Products','Stock_Movements','Purchase_Orders'],false);throw Error('รูปแบบข้อมูล Dashboard ไม่ถูกต้อง กรุณาลองอีกครั้ง');}
@@ -1092,6 +1101,8 @@
       data = data||{};
       if(requestedYear!==DASH.year){runQueuedReload();return;}
       DASH.loadedYear=requestedYear;DASH.rangeStart=data.rangeStart;DASH.healthRangeStart=data.healthRangeStart;
+      DASH.pendingOrders=data.pendingOrders;
+      if(DASH.previewInteracted)executiveDashboard.keepReport();
       if(DASH.catalogPreview&&DASH.previewInteracted){
         // Search input can change just before the debounce runs.
         clearTimeout(dashSearchTimer);
@@ -1292,9 +1303,9 @@
     if(id==='out')  return rows.filter(function(r){ return r.qty<=0; });
     if(id==='dead') return rows.filter(function(r){
       if(r.qty<=0) return false;
-      if(d===90)  return r.dSale===null  || r.dSale>=90;
-      if(d===180) return r.dIssue===null || r.dIssue>=180;
-      return r.idle===null || r.idle>=365;
+      if(d===90)  return r.dSale!==null && r.dSale>90;
+      if(d===180) return r.dIssue!==null && r.dIssue>=180;
+      return r.idle!==null && r.idle>=365;
     });
     if(id==='over') return rows.filter(function(r){ return r.qty>0 && r.rate>0 && r.cover!==null && r.cover>overM; });
     return rows;
@@ -1400,7 +1411,7 @@
     dashRenderAll();
   }
   function dashJumpNow(){
-    var now=new Date();
+    var now=dashBusinessNow();
     var changed=DASH.year!==now.getFullYear();DASH.year=now.getFullYear(); DASH.month=now.getMonth(); DASH.day=now.getDate();if(changed){dashLoad();return;}
     dashRenderAll();
   }
@@ -1457,11 +1468,10 @@
     var totalValue=all.reduce(function(s,r){return s+r.value;},0);
     var deadValue=dead.reduce(function(s,r){return s+r.value;},0);
     var overExcess=over.reduce(function(s,r){return s+Math.max(0,r.qty-r.rate*DASH_OVER_MONTHS)*num(r.p.costPrice);},0);
-    var lostSales=out.reduce(function(s,r){return s+r.rate*num(r.p.costPrice)*1.35;},0);
 
     var AL=[
-      {id:'low',  label:'ใกล้หมด',   en:'(Low Stock)',    icon:'!', n:low.length,  c:'#b45309', tint:'var(--warn-bg)', note:'ควรออก PO ภายใน 7 วัน →'},
-      {id:'out',  label:'หมดสต๊อก',  en:'(Out of Stock)', icon:'✕', n:out.length,  c:'#dc2626', tint:'#fee2e2',        note:'เสียโอกาสขาย ฿'+Math.round(lostSales).toLocaleString()+'/เดือน →'},
+      {id:'low',  label:'ใกล้หมด',   en:'(Low Stock)',    icon:'!', n:low.length,  c:'#b45309', tint:'var(--warn-bg)', note:'ไม่เกิน 120% ของจุดสั่งซื้อ →'},
+      {id:'out',  label:'หมดสต๊อก',  en:'(Out of Stock)', icon:'✕', n:out.length,  c:'#dc2626', tint:'#fee2e2',        note:'ตรวจสอบยอดค้างรับก่อนสั่งเพิ่ม →'},
       {id:'dead', label:'ค้างนาน',   en:'(Dead Stock)',   icon:'⏱', n:dead.length, c:'#475569', tint:'var(--line-soft)', note:'เงินจม ฿'+Math.round(deadValue).toLocaleString()+(totalValue?' · '+((deadValue/totalValue)*100).toFixed(1)+'%':'')+' →'},
       {id:'over', label:'เกินจำเป็น', en:'(Over Stock)',  icon:'↑', n:over.length, c:'#1d4ed8', tint:'#dbeafe',        note:'เงินเกินจำเป็น ฿'+Math.round(overExcess).toLocaleString()+' →'}
     ];
@@ -1568,7 +1578,7 @@
 
     var B=[['0–30 วัน',0,30],['31–60 วัน',31,60],['61–90 วัน',61,90],['91–180 วัน',91,180],['เกิน 180 วัน',181,Infinity]];
     var agRaw=B.map(function(b){
-      var grp=all.filter(function(r){ var idle=r.idle===null?Infinity:r.idle; return r.qty>0 && idle>=b[1] && idle<=b[2]; });
+      var grp=all.filter(function(r){ return r.qty>0 && r.idle!==null && r.idle>=b[1] && r.idle<=b[2]; });
       return {label:b[0], value:grp.reduce(function(s,r){return s+r.value;},0), count:grp.reduce(function(s,r){return s+r.qty;},0)};
     });
     var agMax=Math.max.apply(null,agRaw.map(function(a){return a.value;}).concat([1]));
@@ -1608,8 +1618,8 @@
       }).join('');
     }
   }
-  function dashSetTab(id){ DASH.tab=id; dashRenderHealthTabs(); dashRenderHealthTableOnly(); }
-  function dashSetDeadRule(v){ DASH.deadRule=v; dashRenderHealthTabs(); dashRenderHealthTableOnly(); }
+  function dashSetTab(id){ DASH.tab=id; dashRenderAlerts(); dashRenderHealthTabs(); dashRenderHealthTableOnly(); }
+  function dashSetDeadRule(v){ DASH.deadRule=v; dashRenderAlerts(); dashRenderHealthTabs(); dashRenderHealthTableOnly(); }
 
   function dashRenderHealthFilterOptions(){
     function uniq(getter){
@@ -1742,6 +1752,7 @@
 
   function dashRenderAll(){
     if(!DASH.health) return;
+    executiveDashboard.sync();
     dashRenderPeriodControls();
     var period=dashPeriod();
     dashRenderKpi(period);

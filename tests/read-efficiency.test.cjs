@@ -91,6 +91,20 @@ test('dashboard adjacent year has no overlap; repeat snapshot is shared and forc
  const old=s.c.getDashboardBootstrap_({year:year-4});assert.equal(old.movements.length,3000);const q=queries(s).slice(-2);assert.equal(q[1].readTime,q[0].readTime||s.c.readTime);
 });
 
+test('Dashboard loads open PO lines only for permitted staff and reuses the projection until invalidated',()=>{
+ const s=fresh(),opts={executive:true};
+ for(const status of ['Pending','Ordered','PartiallyReceived','Received','Cancelled'])s.put('Purchase_Orders/'+status,{Status:status,Vendor_ID:'V',Order_Date:'2026-12-01',Items_JSON:'[{"productCode":"P1","qty":6,"receivedQty":2,"costPrice":15}]'});
+ s.c.validatedGatewaySession_={session:{role:'viewer'}};
+ assert.equal(s.c.dashboardPendingOrders_(opts),null);assert.equal(s.calls.length,0);
+ s.c.validatedGatewaySession_.session.role='staff';
+ const result=s.c.dashboardPendingOrders_(opts);
+ assert.deepEqual(plain(result.map(x=>x.poId).sort()),['Ordered','PartiallyReceived','Pending']);
+ assert.equal(result[0].items[0].receivedQty,2);assert(!('vendorEmail' in result[0]));
+ s.c.dashboardPendingOrders_(opts);assert.equal(s.reads.Purchase_Orders,3);
+ s.c.clearCollectionCache_('Purchase_Orders');s.c.dashboardPendingOrders_(opts);assert.equal(s.reads.Purchase_Orders,6);
+ assert.equal(s.commits.length,0);
+});
+
 test('legacy Dashboard costs read unique purchase orders in bounded parallel waves without changing costing',()=>{
  const s=fresh(),movements=[];
  for(let i=0;i<320;i++){
@@ -107,6 +121,7 @@ test('legacy Dashboard costs read unique purchase orders in bounded parallel wav
  assert.deepEqual(s.calls.filter(call=>call.url.endsWith(':batchGet')).map(call=>JSON.parse(call.options.payload).documents.length),[100,100,100,21]);
  assert.deepEqual(movements.slice(0,320).map(row=>row.costPrice),Array.from({length:320},(_,i)=>i));
  assert.deepEqual(movements.slice(320).map(row=>row.costPrice),[1,null,999]);
+ assert.equal(movements[0].hasCostPrice,true);assert.equal(movements[321].hasCostPrice,undefined);
  assert.equal(execution.dashboardHttp.poHttpRequests,4);assert.equal(s.commits.length,0);
 });
 
