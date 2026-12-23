@@ -87,7 +87,7 @@ function syyReadLoading(fn,args){
   if(fn==='getPurchaseOrderPageData')selectors[fn]=args&&args[0]&&args[0].section==='history'?'#historyTableBody':'#vendorGroupsContainer';
   if(fn==='getTaxInvoicePageData'&&args&&args[1]&&args[1].editorOnly)selectors[fn]='';
   if(fn==='getDashboardBootstrap'&&typeof DASH!=='undefined'&&!DASH.loaded)selectors[fn]='';
-  if(fn==='getPurchaseOrderPageData'&&args&&args[0]&&args[0].poId)selectors[fn]='';
+  if(fn==='getPurchaseOrderPageData'&&args&&args[0]&&(args[0].poId||args[0].section==='prices'))selectors[fn]='';
   var layouts={resultList:document.getElementById('panelIssue')?'stock':'results',vendorGroupsContainer:'vendors',dashChartSvgWrap:'chart',dashCatBars:'bars',dashFastMovers:'rankings',dashSlowMovers:'rankings',dashAging:'bars',backupList:'backups'};
   var stops=selectors[fn]?Array.from(document.querySelectorAll(selectors[fn])).map(function(element){
     var kind=layouts[element.id],rows=kind==='chart'?10:kind==='vendors'?1:3;

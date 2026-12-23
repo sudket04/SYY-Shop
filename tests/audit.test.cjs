@@ -99,5 +99,32 @@ test('cold product readback hydrates only its referenced masters, never whole co
 });
 test('PO pending summary uses the history snapshot and one projected status-IN query during concurrent status change',()=>{
  const s=fresh();s.put('Purchase_Orders/P1',{Order_Date:'2026-10-11',Status:'Pending',Items_JSON:'[{"productCode":"P1","qty":1}]',Receipts_JSON:'[]'});const fetch=s.c.UrlFetchApp.fetch;s.c.UrlFetchApp.fetch=(url,options)=>{const res=fetch(url,options);if(url.endsWith(':runQuery')&&JSON.parse(options.payload).structuredQuery.orderBy)s.put('Purchase_Orders/P1',{Order_Date:'2026-10-11',Status:'Cancelled',Items_JSON:'[]',Receipts_JSON:'[]'});return res;};
- const r=s.c.getPurchaseOrderPageData_();assert.equal(r.purchaseOrders[0].status,'Pending');assert.equal(r.pendingSummary.pendingCount,1);assert.equal(r.pendingSummary.codes.P1,true);const query=queries(s).find(q=>q.structuredQuery.where?.fieldFilter?.op==='IN');assert(query);assert.equal(query.readTime,r.pageInfo.readTime);assert.equal(query.structuredQuery.select.fields.length,2);
+ const r=s.c.getPurchaseOrderPageData_();assert.equal(r.purchaseOrders[0].status,'Pending');assert.equal(r.pendingSummary.pendingCount,1);assert.equal(r.pendingSummary.codes.P1,true);const query=queries(s).find(q=>q.structuredQuery.where?.fieldFilter?.op==='IN');assert(query);assert.equal(query.readTime,r.pageInfo.readTime);assert.deepEqual(query.structuredQuery.select.fields.map(f=>f.fieldPath),['Status','Items_JSON','Vendor_ID','Order_Date','Total_Qty','Total_Amount']);
+});
+
+test('purchase workspace includes above-minimum SKUs, pending quantities and all shops without fetching images',()=>{
+ const s=fresh();
+ s.put('Master_Vendors/V1',{Vendor_name:'Original'});s.put('Master_Vendors/V2',{Vendor_name:'First time'});
+ s.put('Master_Products/A',{Product_Name:'Pad',Vendor_ID:'V1',Current_Stock:30,Min_Stock:2});
+ s.put('Purchase_Orders/OPEN',{Vendor_ID:'V2',Status:'PartiallyReceived',Items_JSON:JSON.stringify([{productCode:'A',qty:6,receivedQty:2}]),Total_Qty:6});
+ const options={section:'create',workspace:true};
+ const data=s.c.getPurchaseOrderPageData_(options);
+ assert.equal(s.c.unpackProductCatalog_(data.products)[0].productCode,'A');
+ assert.deepEqual(plain(data.vendors.map(v=>v.vendorId)).sort(),['V1','V2']);
+ const po=data.pendingSummary.orders.OPEN;
+ assert.equal(po.vendorName,'First time');assert.equal(po.items[0].receivedQty,2);
+ assert.equal(s.calls.some(c=>c.url.includes('/Product_Images')),false);
+});
+test('purchase comparison reads only receipts for requested SKU, uses latest price per supplier and reuses warm result',()=>{
+ const s=fresh(),stock=s.c.STOCK_MOVEMENT_COLLECTION;
+ for(const [id,sku,type,price,vendor] of [['01','A','IN',99,'V1'],['02','A','IN',67,'V1'],['03','B','IN',100,'V2'],['04','A','OUT',120,'V3']]){
+   s.put('Purchase_Orders/PO'+id,{Vendor_ID:vendor,Items_JSON:JSON.stringify([{productCode:sku,costPrice:price}])});
+   s.put(stock+'/'+id,{Product_Code:sku,Type:type,Ref_No:'PO'+id,Timestamp:'2026-11-'+id+'T02:00:00Z'});
+ }
+ const options={section:'prices',productCode:'A'};
+ const result=s.c.getPurchaseOrderPageData_(options);
+ assert.deepEqual(Object.keys(result.prices),['V1']);assert.equal(result.prices.V1.cost,67);
+ const count=queries(s).length;
+ assert.equal(s.c.getPurchaseOrderPageData_(options).prices.V1.cost,67);assert.equal(queries(s).length,count);
+ assert.throws(()=>s.c.getPurchaseOrderPageData_({section:'prices',productCode:'bad/id'}));
 });

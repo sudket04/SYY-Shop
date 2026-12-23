@@ -70,7 +70,7 @@ function queryDashboardMovementsRange_(fromIso, toIso, committedCursor, snapshot
   return out;
 }
 
-function buildPoVendorMapForMovements_(movements, includeVendorMap) {
+function buildPoVendorMapForMovements_(movements, includeVendorMap, returnVendorIds) {
   var refs=[],seen=Object.create(null);(movements||[]).forEach(function(m){if(m.type==='IN'&&m.refNo&&!seen[m.refNo]&&(includeVendorMap!==false||m.costPrice===null)){seen[m.refNo]=true;refs.push(String(m.refNo));}});
   if(!refs.length)return {};
   refs.sort();var records=cachedReadResult_('po-costs:'+JSON.stringify(refs),['Purchase_Orders'],120000,function(){
@@ -109,6 +109,7 @@ function buildPoVendorMapForMovements_(movements, includeVendorMap) {
   });
   movements.forEach(function(m){var record=Object.prototype.hasOwnProperty.call(records,m.refNo)?records[m.refNo]:null;if(m.type==='IN'&&record&&m.costPrice===null&&Object.prototype.hasOwnProperty.call(record.costs,m.productCode))m.costPrice=record.costs[m.productCode];});
   if(includeVendorMap===false)return {};
+  if(returnVendorIds)return records;
   var vendors=buildVendorMap_(),out=Object.create(null);Object.keys(records).forEach(function(id){var record=records[id];out[id]=(vendors[record.vendorId]||{}).Vendor_name||record.vendorId;});
   return out;
 }

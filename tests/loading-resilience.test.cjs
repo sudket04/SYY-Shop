@@ -176,18 +176,18 @@ test('address book loads on demand from static data without Firestore business r
 test('purchase review and submitted lines match explicit selections across filters and 500 rows',()=>{
  const source=require('node:fs').readFileSync('Purchase_Orders.html','utf8');
  const section=(from,to)=>source.slice(source.indexOf(from),source.indexOf(to,source.indexOf(from)+1));
- const elements={},noop=()=>{},el=id=>elements[id]??={value:'',style:{},querySelectorAll:()=>[],setCustomValidity:noop,setAttribute:noop,focus:noop,reportValidity:noop};
+ const elements={},noop=()=>{},el=id=>elements[id]??={value:'',style:{},closest:()=>null,querySelector:()=>null,querySelectorAll:()=>[],setCustomValidity:noop,setAttribute:noop,focus:noop,reportValidity:noop};
  const ctx={document:{getElementById:el},clearTimeout,lowStockItems:Array.from({length:500},(_,i)=>({productCode:'P'+i,productName:'Part'+i,costPrice:10,vendorId:'V1',vendorName:'Shop',suggestedQty:1})),
- purchaseCreateLoaded:true,purchaseVisible:[],purchaseFilters:{},purchaseSearchTimer:0,pendingSummary:{pendingCount:0},
+ USER_ROLE:"staff",addStockQuantity:(a,b)=>a+b,syyIcon:()=>'',purchaseCreateLoaded:true,purchaseVisible:[],purchaseFilters:{},purchaseSearchTimer:0,pendingSummary:{pendingCount:0},
  checkedState:{},qtyState:{},pendingProductCodes:{},syyUnknownWrites:{},syyTableCards:noop,syyLockUnknownWrite:noop,openModal:noop,syySetDateInput:noop,businessDate:noop,escJs:String,esc:String,num:Number,toast:noop,
  syyDraftFlush:()=>{ctx.draft=plain(ctx.purchaseDraft());},syyDraftClean:()=>{ctx.draft=null;},
  syyReadDateInput:()=> '2026-10-11',syyLocalSet:noop,syyLocalGet:noop,crypto:{randomUUID:()=> 'fixture'},pendingOrderRequest:null,callApi:(fn,args)=>{ctx.submitted=args[0];}};
- const body=section('function isPurchaseSelected','function switchTab')+section('function escHtml(str)','function setStatusFilter');
+ const body=section('var purchasePage=1','function switchTab')+section('function escHtml(str)','function setStatusFilter');
  require('node:vm').runInNewContext(body,ctx);
  ctx.renderCreateTab();assert.equal(ctx.purchaseVisible.length,50);assert.equal(ctx.purchaseSelection(ctx.lowStockItems).total,0);
  assert.deepEqual(Object.keys(ctx.qtyState),[]);
  ctx.onItemCheck('P0',true);ctx.onQtyChange('P0','3');
- el('createSearchBar').value='Part499';ctx.renderCreateTab();ctx.selectVendorItems('V1',true);
+ ctx.poFilter.q='Part499';ctx.renderCreateTab();ctx.selectVendorItems('V1',true);
  assert.equal(ctx.purchaseVisible.length,1);assert.match(el('poSelected').textContent,/นอกหน้านี้ 1/);
  assert.equal(ctx.purchaseSelection(ctx.lowStockItems).total,40);
  ctx.openConfirmModal('V1');assert.equal(el('confirmTotalAmount').innerText,'฿ 40');

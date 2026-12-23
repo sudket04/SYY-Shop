@@ -1945,7 +1945,7 @@ function clientReadScopes_(name,args){
     getTaxInvoicePageData:images.concat(['Master_Customers','Master_Tax_Invoice']),getTaxInvoiceListData:['Master_Tax_Invoice']};
   var result=scopes[name]||null,o=args&&args[0];if(result&&['getAllProducts','getProductCatalogPage'].indexOf(name)>=0&&o&&(o.compact||o.includeImages===false))result=result.filter(function(x){return x!=='Product_Images';});
   if(['getQuotationPageData','getTaxInvoicePageData'].indexOf(name)>=0){o=args&&args[1]||{};validateDocumentSections_(o);if(o.deferSections)result=[name==='getQuotationPageData'?'Quotations':'Master_Tax_Invoice'];else if(o.editorOnly)result=(o.compactCatalog?catalog:images).concat(['Master_Customers']);else if(o.compactCatalog)result=result.filter(function(x){return x!=='Product_Images';});}
-  if(name==='getPurchaseOrderPageData'&&o&&o.section)result=o.section==='history'?['Purchase_Orders','Master_Vendors']:catalog.concat(['Purchase_Orders']);return result;
+  if(name==='getPurchaseOrderPageData'&&o&&o.section)result=o.section==='prices'?['Purchase_Orders','Stock_Movements']:o.section==='history'?['Purchase_Orders','Master_Vendors']:catalog.concat(['Purchase_Orders']);return result;
 }
 function clientReadVersion_(scopes){
   var keys=scopes.map(function(name){return collectionCacheBaseKey_(name)+'__disabled';}),disabled=CacheService.getScriptCache().getAll(keys);
@@ -3418,12 +3418,29 @@ function queryDocumentPage_(collection,dateField,yearFilter,options) {
   if(number)docs=docs.filter(function(doc){var date=parseFirestoreValue_(doc.fields[dateField]);return (!low||date>=low)&&(!high||date<=high);});
   return {docs:docs,pageInfo:{hasMore:more,nextCursor:next,readTime:readTime,year:year,search:{number:number,from:from,to:to},complete:!more}};
 }
-function getPendingPurchaseOrderSummary_(readTime){
- var codes={},pendingCount=0,orders={},statuses=['Pending','Ordered','PartiallyReceived'];
- var body={structuredQuery:{from:[{collectionId:'Purchase_Orders'}],where:{fieldFilter:{field:{fieldPath:'Status'},op:'IN',value:{arrayValue:{values:statuses.map(function(s){return {stringValue:s};})}}}},select:{fields:[{fieldPath:'Status'},{fieldPath:'Items_JSON'}]}}};if(readTime)body.readTime=readTime;
- var res=UrlFetchApp.fetch('https://firestore.googleapis.com/v1/projects/'+PROJECT_ID+'/databases/(default)/documents:runQuery',{method:'post',headers:getAuthHeader_(),payload:JSON.stringify(body),muteHttpExceptions:true});if(res.getResponseCode()!==200)throw new Error('ตรวจใบสั่งซื้อค้างไม่สำเร็จ');
- JSON.parse(res.getContentText()).forEach(function(row){if(!row.document)return;var f=row.document.fields||{},status=parseFirestoreValue_(f.Status),id=row.document.name.split('/').pop();if(status==='Pending')pendingCount++;orders[id]={status:status,codes:[]};var items=JSON.parse(parseFirestoreValue_(f.Items_JSON)||'[]');items.forEach(function(it){if(Number(it.qty)-Number(it.receivedQty||0)>0){codes[it.productCode]=true;orders[id].codes.push(it.productCode);}});});
- return {codes:codes,pendingCount:pendingCount,orders:orders};
+function getPendingPurchaseOrderSummary_(readTime, vendors){
+  var codes=Object.create(null),pendingCount=0,orders=Object.create(null);
+  var statuses=['Pending','Ordered','PartiallyReceived'];
+  var fields=['Status','Items_JSON','Vendor_ID','Order_Date','Total_Qty','Total_Amount'];
+  var body={structuredQuery:{from:[{collectionId:'Purchase_Orders'}],
+    where:{fieldFilter:{field:{fieldPath:'Status'},op:'IN',value:{arrayValue:{values:statuses.map(function(s){return {stringValue:s};})}}}},
+    select:{fields:fields.map(function(key){return {fieldPath:key};})}}};
+  if(readTime)body.readTime=readTime;
+  var res=UrlFetchApp.fetch('https://firestore.googleapis.com/v1/projects/'+PROJECT_ID+'/databases/(default)/documents:runQuery',
+    {method:'post',headers:getAuthHeader_(),payload:JSON.stringify(body),muteHttpExceptions:true});
+  if(res.getResponseCode()!==200)throw new Error('ตรวจใบสั่งซื้อค้างไม่สำเร็จ');
+  JSON.parse(res.getContentText()).forEach(function(row){
+    if(!row.document)return;
+    var po=purchaseOrderDto_(row.document,vendors);
+    if(po.status==='Pending')pendingCount++;
+    po.codes=[];
+    po.items.forEach(function(it){
+      if(Number(it.qty)>Number(it.receivedQty||0)){codes[it.productCode]=true;po.codes.push(it.productCode);}
+    });
+    po.summaryOnly=true;
+    orders[po.poId]=po;
+  });
+  return {codes:codes,pendingCount:pendingCount,orders:orders};
 }
 
 // One-time legacy counter seeding must include numbers whose document date was edited.

@@ -125,6 +125,8 @@ module.exports = async function ({pageFor, check, output}) {
     await page.locator('#receiveModal').waitFor({state:'hidden'});
     assert.equal(await page.evaluate(() => purchaseOrders[0].status), 'PartiallyReceived');
     await receive.click();
+    assert.equal(await quantity.inputValue(), '0');
+    await page.locator('#poReceiveAll').click();
     assert.equal(await quantity.inputValue(), '3');
     await page.locator('#recvInvoiceNo').fill('INV-UAT-2');
     await page.locator('#recvReceiverName').fill('ผู้รับทดสอบ');

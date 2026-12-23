@@ -245,7 +245,7 @@ function syyReadPolicy(name,args){
  if(!Object.prototype.hasOwnProperty.call(scopes,name))return null;
  var o=args&&args[0];if(['getAllProducts','getProductCatalogPage'].includes(name)&&o&&(o.compact||o.includeImages===false))scopes[name]=catalog;
  if(['getQuotationPageData','getTaxInvoicePageData'].includes(name)){o=args&&args[1]||{};if(o.deferSections)scopes[name]=[name==='getQuotationPageData'?'Quotations':'Master_Tax_Invoice'];else if(o.editorOnly)scopes[name]=(o.compactCatalog?catalog:images).concat(['Master_Customers']);else if(o.compactCatalog)scopes[name]=scopes[name].filter(function(x){return x!=='Product_Images';});}
- if(name==='getPurchaseOrderPageData'&&o&&o.section)scopes[name]=o.section==='history'?['Purchase_Orders','Master_Vendors']:catalog.concat(['Purchase_Orders']);
+ if(name==='getPurchaseOrderPageData'&&o&&o.section)scopes[name]=o.section==='prices'?['Purchase_Orders','Stock_Movements']:o.section==='history'?['Purchase_Orders','Master_Vendors']:catalog.concat(['Purchase_Orders']);
  var stable=scopes[name].every(function(x){return masters.indexOf(x)>=0||x==='Master_Customers';});
  return {scopes:scopes[name],ttl:stable?120000:30000,maxAge:stable?300000:120000,persist:stable||name==='getProductCatalogFacets'};
 }

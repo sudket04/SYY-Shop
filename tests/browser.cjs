@@ -1152,7 +1152,7 @@ async function main(){
   });
   await check('Receive confirmation locks duplicate submits and retains original request on transport failure',async()=>{
     const p=await pageFor('Purchase_Orders.html');
-    await p.evaluate(()=>{purchaseOrders=[{poId:'PO1',vendorName:'Vendor',status:'Ordered',items:[{productCode:'P1',productName:'Part',qty:10,receivedQty:0}],receipts:[]}];openReceiveModal('PO1');document.getElementById('recvInvoiceNo').value='INV1';document.getElementById('recvReceiverName').value='Staff';apiFailure='receiveGoods';apiHold='receiveGoods';submitReceiveGoods();submitReceiveGoods();});await p.waitForTimeout(20);
+    await p.evaluate(()=>{purchaseOrders=[{poId:'PO1',vendorName:'Vendor',status:'Ordered',items:[{productCode:'P1',productName:'Part',qty:10,receivedQty:0}],receipts:[]}];openReceiveModal('PO1');setReceiveAll(true);document.getElementById('recvInvoiceNo').value='INV1';document.getElementById('recvReceiverName').value='Staff';apiFailure='receiveGoods';apiHold='receiveGoods';submitReceiveGoods();submitReceiveGoods();});await p.waitForTimeout(20);
     assert.equal(await p.evaluate(()=>apiCalls.filter(c=>c.fn==='receiveGoods').length),1);
     const id=await p.evaluate(()=>apiCalls.find(c=>c.fn==='receiveGoods').args[0].requestId);
     await p.evaluate(()=>{apiHold='';apiPending.shift()();});await p.waitForTimeout(20);await p.evaluate(()=>submitReceiveGoods());await p.waitForTimeout(20);
@@ -2254,6 +2254,111 @@ async function main(){
   });
   await check('PO history can load while create data is held; refreshing a separate pending summary never resurrects stale history rows',async()=>{
     const p=await pageFor('Purchase_Orders.html');await p.evaluate(()=>{purchaseHistoryLoaded=false;purchaseCreateLoaded=false;const old=respond;respond=(fn,args)=>fn==='getPurchaseOrderPageData'&&args[0]?.section==='history'?{purchaseOrders:[{poId:'PO1',poNumber:'PO1',status:'Pending',totalAmount:100,totalQty:1,vendorName:'Vendor',items:[{productCode:'P1',qty:1}],orderDate:'2026-10-28'}],pendingSummary:{orders:{PO1:{status:'Pending',codes:['P1']}},pendingCount:1},pageInfo:{hasMore:false}}:fn==='getPurchaseOrderPageData'&&args[0]?.section==='create'?{lowStockItems:[],pendingSummary:{orders:{},pendingCount:0}}:old(fn,args);switchTab('history');});await p.waitForFunction(()=>!syyFreshState.busy);assert.equal(await p.evaluate(()=>purchaseHistoryLoaded),true);assert.equal(await p.evaluate(()=>purchaseCreateLoaded),false);assert.equal(await p.locator('#statLowCount').innerText(),'—');assert.equal(await p.locator('#statPendingPO').innerText(),'1');await p.evaluate(()=>{apiHold='getPurchaseOrderPageData';switchTab('create');});await p.waitForFunction(()=>apiPending.length===1);await p.evaluate(()=>switchTab('history'));assert.equal(await p.locator('#historyTableBody tr').count(),1);await p.evaluate(()=>{apiHold='';apiPending.shift()();});await p.waitForFunction(()=>purchaseCreateLoaded);assert.equal(await p.locator('#statPendingPO').innerText(),'0');assert.equal(await p.evaluate(()=>!!pendingProductCodes.P1),false);assert.deepEqual(p.errors,[]);await p.close();
+  });
+  await check('Purchase picker searches 10000 local SKUs, handles hostile labels and splits 201 lines without extra requests',async()=>{
+    const p=await pageFor('Purchase_Orders.html');
+    const calls=await p.evaluate(()=>{
+      purchaseVendors=[{vendorId:'VX',vendorName:'Vendor <img onerror="window.injected=1">'}];
+      lowStockItems=Array.from({length:10000},(_,i)=>({...fixtureProduct,productCode:'SKU'+i,
+        productName:i===9999?'<img src=x onerror="window.injected=1"> ผ้าเบรก':'Part '+i,
+        vendorId:'VX',currentStock:0,minStock:2,barcode:'B'+i,brandName:'Maker',partNumber:'PN'+i}));
+      purchaseCreateLoaded=true;renderCreateTab();
+      return apiCalls.length;
+    });
+    assert.equal(await p.locator('.order-table tbody tr').count(),50);
+    await p.locator('[data-act=page]').last().click();
+    assert.equal(await p.locator('#poQty_SKU50').count(),1);
+    await p.locator('#createSearchBar').fill('ผ้าเบรก PN9999');
+    assert.equal(await p.locator('.order-table tbody tr').count(),1);
+    for(const width of [1365,1024,768,390,320]){
+      await p.setViewportSize({width,height:844});
+      const overflow=await p.evaluate(()=>[document.documentElement,...document.querySelectorAll('#syy-purchase,.order-table,.board>.pane:first-child')].filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>[el.tagName,el.className,el.scrollWidth,el.clientWidth]));
+      assert.deepEqual(overflow,[],'width '+width+': '+JSON.stringify(overflow));
+    }
+    await p.locator('#createSearchBar').fill('B9999');
+    await p.locator('#createSearchBar').press('Enter');
+    assert.equal(await p.locator('#poCartCount').innerText(),'1');
+    await p.locator('#tabBtnCart').click();
+    assert.equal(await p.locator('#syy-purchase img').count(),0);
+    assert.equal(await p.evaluate(()=>window.injected),undefined);
+    const sizes=await p.evaluate(()=>{
+      pickBatch(lowStockItems.slice(0,200),true);openConfirmModal(null);
+      return [pendingConfirmVendor,...orderQueue].map(g=>g.items.length);
+    });
+    assert.deepEqual(sizes,[200,1]);
+    assert.equal(await p.evaluate(()=>apiCalls.length),calls);
+    assert.deepEqual(p.errors,[]);await p.close();
+  });
+  await check('Purchase workspace uses real supplier IDs, separates unpriced first purchases, splits PO and retries failed supplier only',async()=>{
+    const p=await pageFor('Purchase_Orders.html');
+    await p.evaluate(()=>{
+      const previous=respond;
+      window.sentOrders=[];
+      respond=(name,args,meta)=>{
+        if(name==='getPurchaseOrderPageData'&&args[0].section==='history')return {purchaseOrders:structuredClone(purchaseOrders),pageInfo:{hasMore:false}};
+        if(name==='getPurchaseOrderPageData'&&args[0].section==='prices')return {prices:{V1:{cost:80}}};
+        if(name==='savePurchaseOrder'){
+          const req=structuredClone(args[0]);sentOrders.push(req);
+          return sentOrders.length===2?{success:false,message:'retry'}:{success:true,id:'PO-'+sentOrders.length};
+        }
+        return previous(name,args,meta);
+      };
+      purchaseVendors=['ไทยรุ่งอะไหล่','สยามออโต้พาร์ท'].map((vendorName,i)=>({vendorId:'V'+(i+1),vendorName}));
+      lowStockItems=Array.from({length:56},(_,i)=>({...fixtureProduct,productCode:'A'+i,productName:i?'อะไหล่ '+i:'ผ้าเบรกหน้า',
+        vendorId:i===2?'':'V1',currentStock:0,minStock:4,barcode:'BAR'+i}));
+      pendingSummary={orders:{P:{poId:'P',status:'PartiallyReceived',codes:['A1'],orderDate:businessDate(),vendorId:'V1',totalAmount:300,totalQty:3,items:[{productCode:'A1',qty:3,receivedQty:1}]}}};
+      rebuildPendingProductCodes();renderCreateTab();
+    });
+    assert.equal(await p.locator('[data-act=bulk]').innerText(),'เลือกทั้งหมด (54)');
+    await p.locator('#po-page-check').check();
+    assert.equal(await p.locator('#poCartCount').innerText(),'48');
+    await p.locator('[data-act=bulk]').click();
+    assert.equal(await p.locator('#poCartCount').innerText(),'54');
+    await p.locator('[data-act=unpick]').click();
+    await p.locator('[data-pick="0"]').check();
+    await p.locator('[data-act=compare][data-id="0"]').click();
+    await p.locator('.offer').filter({hasText:'สยามออโต้พาร์ท'}).click();
+    await p.locator('[data-act=holdPrice]').click();
+    assert.deepEqual(await p.evaluate(()=>purchaseDraft().inquiries.A0),{vendorId:'V2',qty:4});
+    await p.locator('#tabBtnCart').click();
+    assert.equal(await p.locator('[data-act=review]').count(),0);
+    await p.locator('[data-act=compare]').click();
+    await p.locator('#po-price').fill('25.123');
+    assert(await p.locator('[data-act=applySource]').isDisabled());
+    await p.locator('#po-price').fill('25.25');
+    await p.locator('[data-act=applySource]').click();
+    assert.equal(await p.locator('[data-line="0"]').innerText(),'฿101');
+    await p.locator('#tabBtnCreate').click();
+    await p.locator('[data-pick="1"]').check();
+    assert.equal(await p.locator('#poQty_A1').inputValue(),'2');
+    await p.locator('#tabBtnCart').click();
+    await p.locator('[data-act=review][data-id=all]').click();
+    assert.equal(await p.locator('#confirmTotalAmount').innerText(),'฿ 301');
+    await p.locator('#btnConfirmSave').click();
+    await p.waitForFunction(()=>sentOrders.length===2&&!orderBusy);
+    assert.equal(await p.evaluate(()=>purchaseSelection(lowStockItems).selected.length),1);
+    await p.locator('#btnConfirmSave').click();
+    await p.waitForFunction(()=>createdOrders.length===2);
+    assert.deepEqual(await p.evaluate(()=>sentOrders.map(r=>[r.vendorId,r.items[0].productCode,r.items[0].costPrice])),[['V2','A0',25.25],['V1','A1',100],['V1','A1',100]]);
+    assert.equal(await p.evaluate(()=>lowStockItems[0].vendorId),'V1');
+    await p.locator('#btnConfirmClose').click();
+    await p.locator('#tabBtnReceive').click();
+    assert.equal(await p.locator('#poIncoming tr').count(),1);
+    await p.locator('#tabBtnCreate').click();
+    await p.locator('[data-act=compare][data-id="2"]').click();
+    await p.waitForFunction(()=>!poCompare.loading);
+    await p.locator('.offer').first().click();
+    assert.equal(await p.locator('#po-price').inputValue(),'80');
+    await p.locator('[data-act=applySource]').click();
+    assert.equal(await p.evaluate(()=>poSources.A2.vendorId),'V1');
+    await p.locator('#tabBtnHistory').click();
+    await p.evaluate(()=>openDetailModal('PO-1'));
+    await p.getByRole('button',{name:'ตัวอย่างก่อนพิมพ์'}).click();
+    assert.match(await p.locator('#poPaper').textContent(),/สยามออโต้พาร์ท/);
+    await p.locator('#poPreview .btn-ghost').click();
+    await p.getByRole('button',{name:'คัดลอกใบสั่งซื้อ'}).click();
+    assert.equal(await p.evaluate(()=>poSources.A0.costPrice),25.25);
+    assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Purchase tables use Master controls, keep staff actions scoped and search the history section once',async()=>{
     const p=await pageFor('Purchase_Orders.html','staff');

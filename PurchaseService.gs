@@ -114,11 +114,55 @@ function getPurchaseOrders_() {
 //   และตอน dashboard เรียก getDashboardBootstrap) เปลี่ยนเป็น runQuery + orderBy + limit เหมือนจุดอื่น
 function buildPurchaseOrderList_(vendorMap){var out=[],cursor='';do{var page=queryDocumentPage_('Purchase_Orders','Order_Date','all',{pageSize:200,cursor:cursor});out=out.concat(page.docs.map(function(doc){return purchaseOrderDto_({id:doc.name.split('/').pop(),fields:doc.fields},vendorMap);}));cursor=page.pageInfo.nextCursor;}while(cursor);return out;}
 
+function purchasePricesByVendor_(code){
+  if(!validDocumentId_(code))throw Error('รหัสสินค้าไม่ถูกต้อง');
+  // Only inspect movements for the requested SKU. Resolve receipt references in batches.
+  return cachedReadResult_('po-price-v1:'+code,['Purchase_Orders',STOCK_MOVEMENT_COLLECTION],60000,function(){
+    var query={from:[{collectionId:STOCK_MOVEMENT_COLLECTION}],
+      where:{compositeFilter:{op:'AND',filters:[
+        {fieldFilter:{field:{fieldPath:'Product_Code'},op:'EQUAL',value:{stringValue:code}}},
+        {fieldFilter:{field:{fieldPath:'Type'},op:'EQUAL',value:{stringValue:'IN'}}}
+      ]}},
+      select:{fields:['Type','Timestamp','Ref_No'].map(function(name){return {fieldPath:name};})}};
+    var res=UrlFetchApp.fetch('https://firestore.googleapis.com/v1/projects/'+PROJECT_ID+'/databases/(default)/documents:runQuery',
+      {method:'post',headers:getAuthHeader_(),muteHttpExceptions:true,payload:JSON.stringify({structuredQuery:query})});
+    if(res.getResponseCode()!==200)throw Error('ตรวจประวัติการรับสินค้าไม่ได้');
+    var receipts=[];
+    JSON.parse(res.getContentText()).forEach(function(row){
+      if(!row.document)return;
+      var f=row.document.fields,ref=parseFirestoreValue_(f.Ref_No);
+      if(parseFirestoreValue_(f.Type)==='IN'&&validDocumentId_(ref)){
+        receipts.push({type:'IN',productCode:code,refNo:ref,time:Date.parse(parseFirestoreValue_(f.Timestamp))||0});
+      }
+    });
+    var records=buildPoVendorMapForMovements_(receipts,true,true),prices=Object.create(null);
+    receipts.sort(function(a,b){return b.time-a.time;}).forEach(function(r){
+      var record=records[r.refNo];
+      if(!record||!record.vendorId||prices[record.vendorId]||!Object.prototype.hasOwnProperty.call(record.costs,code))return;
+      prices[record.vendorId]={cost:record.costs[code],time:r.time};
+    });
+    return {prices:prices};
+  });
+}
+
+function purchaseWorkspace_(force){
+  return cachedReadResult_('po-workspace-v1',PRODUCT_CATALOG_SCOPES.concat(['Purchase_Orders']),60000,function(){
+    var vendors=buildVendorMap_();
+    return {products:packProductCatalog_(getProductCatalogRows_(),false),vendors:Object.keys(vendors).map(function(id){
+      var v=vendors[id];
+      return {vendorId:id,vendorName:v.Vendor_name||id,vendorContact:v.Contact_name||'',vendorPhone:v.Phone||'',
+        vendorAddress:v.Address||'',vendorEmail:v.Email||'',vendorTaxId:v.Tax_ID||'',vendorBranch:v.Branch||''};
+    }),pendingSummary:getPendingPurchaseOrderSummary_(null,vendors),snapshotLoadedAt:Date.now()};
+  },force===true);
+}
+
 function getPurchaseOrderPageData_(options){
   options=options||{};if(options.poId)return {po:getPurchaseOrderById_(options.poId)};
+  if(options.section==='prices')return purchasePricesByVendor_(options.productCode);
+  if(options.section==='create'&&options.workspace===true)return purchaseWorkspace_(options.force);
   if(options.section!=null&&['create','history'].indexOf(options.section)<0)throw Error('ส่วนข้อมูลใบสั่งซื้อไม่ถูกต้อง');
   if(options.section==='create')return cachedReadResult_('po-create-v1',PRODUCT_CATALOG_SCOPES.concat(['Purchase_Orders']),60000,function(){return {lowStockItems:buildLowStockList_(buildVendorMap_()),pendingSummary:getPendingPurchaseOrderSummary_(),snapshotLoadedAt:Date.now()};},options.force===true);
-  if(options.section==='history'&&!options.cursor&&!options.search)return cachedReadResult_('po-history-v1:'+Number(options.pageSize||50),['Purchase_Orders','Master_Vendors'],60000,function(){return getPurchaseOrderPageUncached_(options);},options.force===true);
+  if(options.section==='history'&&!options.cursor&&!options.search)return cachedReadResult_('po-history-v2:'+Number(options.pageSize||50),['Purchase_Orders','Master_Vendors'],60000,function(){return getPurchaseOrderPageUncached_(options);},options.force===true);
   if(!options.cursor&&!options.search)return cachedReadResult_('po-bootstrap:'+Number(options.pageSize||50),['Purchase_Orders','Master_Products','Product_Images','Master_Vendors','Master_Brands','Master_Categories','Master_Zones','Master_Cars'],60000,function(){return getPurchaseOrderPageUncached_(options);},options.force===true);
   return getPurchaseOrderPageUncached_(options);
 }
@@ -128,7 +172,7 @@ function getPurchaseOrderPageUncached_(options){
     readProductReferenceDocs_({Master_Vendors:ids}).Master_Vendors.forEach(function(doc){var vendor={};Object.keys(doc.fields||{}).forEach(function(key){vendor[key]=parseFirestoreValue_(doc.fields[key]);});vendors[doc.id]=vendor;});
   }else vendors=buildVendorMap_();
   var result={purchaseOrders:page.docs.map(function(doc){return purchaseOrderDto_({id:doc.name.split('/').pop(),fields:doc.fields},vendors);}),pageInfo:page.pageInfo};
-  if(!options.cursor&&!options.search){if(options.section!=='history')result.lowStockItems=buildLowStockList_(vendors);result.pendingSummary=getPendingPurchaseOrderSummary_(page.pageInfo.readTime);result.snapshotLoadedAt=Date.parse(page.pageInfo.readTime)||Date.now();}return result;
+  if(!options.cursor&&!options.search){if(options.section!=='history')result.lowStockItems=buildLowStockList_(vendors);result.pendingSummary=getPendingPurchaseOrderSummary_(page.pageInfo.readTime,vendors);result.snapshotLoadedAt=Date.parse(page.pageInfo.readTime)||Date.now();}return result;
 }
 
 function updatePurchaseOrderStatus_(docId, newStatus) {
@@ -237,6 +281,8 @@ function receiveGoods_(d, callerUsername) {
       var poDoc = JSON.parse(res.getContentText());
       if (!poDoc.updateTime) throw new Error("ไม่พบเวอร์ชันใบสั่งซื้อ");
       var f = poDoc.fields || {};
+      var orderedOn=parseFirestoreValue_(f.Order_Date);
+      if(orderedOn&&validDateOnly_(orderedOn)&&d.receiptDate<orderedOn)return fail('วันที่รับต้องไม่ก่อนวันสั่งซื้อ');
       var currentStatus = parseFirestoreValue_(f.Status) || "Pending";
       if (currentStatus === "Received") return fail("ใบสั่งซื้อนี้ได้รับสินค้าครบแล้ว ไม่สามารถบันทึกรับซ้ำได้");
       if (currentStatus === "Cancelled") return fail("ใบสั่งซื้อนี้ถูกยกเลิกแล้ว ไม่สามารถรับสินค้าได้");
