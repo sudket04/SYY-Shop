@@ -45,13 +45,18 @@
     .sb-avatar{width:28px;height:28px;border-radius:50%;background:var(--nav-hi);display:flex;align-items:center;justify-content:center;
       font-size:12px;font-weight:600;flex-shrink:0}
 
-    .main{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
+    .main{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden;position:relative}
     .content{flex:1;overflow:auto;display:flex;flex-direction:column;min-height:0}
     .form-wrapper{display:none;flex:1;min-height:0;position:relative}
     .form-wrapper.active{display:flex}
+    .form-wrapper.syy-staged{display:flex;position:absolute;inset:0;pointer-events:none}
+    .syy-leaving{opacity:.55;pointer-events:none}
+    .menu-item.active[aria-busy="true"]{cursor:progress}
     .syy-frame-pending{visibility:hidden}
     .syy-frame-status{position:absolute;inset:12px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;padding:24px;text-align:center;background:var(--card,#fff);border:1px solid var(--line);border-radius:12px;color:var(--muted);box-shadow:0 2px 8px #0f294508}
     .syy-frame-status[hidden]{display:none}
+    .syy-frame-status.syy-slow{inset:12px 12px auto auto;padding:0;pointer-events:auto}
+    .syy-frame-status.syy-slow strong,.syy-frame-status.syy-slow span{display:none}
     .syy-frame-status strong{font-size:16px;color:var(--text)}
     iframe{width:100%;flex:1;min-height:0;border:none;background:transparent}
     #homeScreen{display:flex;flex-direction:column;gap:12px;padding:14px 18px;min-height:0;flex:1}
@@ -205,6 +210,7 @@
 
 <!-- ═══════════ MAIN ═══════════ -->
 <div class="main">
+  <span id="syyNavAnnouncement" class="syy-sr-only" role="status"></span>
   <div class="page-head">
     <div class="crumb">
       <button class="btn btn-ghost btn-icon burger" onclick="document.getElementById('sidebar').classList.toggle('open')">☰</button>
@@ -779,6 +785,7 @@
     syyFrameTrace(frame,'ui-ready');
     clearTimeout(frame.syyOpenTimer);clearTimeout(frame.syySlowTimer);frame.dataset.ready='true';frame.classList.remove('syy-frame-pending');
     if(frame.syyStatus)frame.syyStatus.hidden=true;
+    if(frame.id==='iframe-'+window.syyNavCurrent)syyPresentPage(window.syyNavCurrent);
   }
   function syyNewFrameChannel(){
     if(typeof crypto==='undefined')return '';
@@ -820,13 +827,27 @@
       status.syyDirect=document.createElement('a');status.syyDirect.className='btn btn-ghost';status.syyDirect.textContent='เข้าสู่ระบบในแท็บใหม่';status.syyDirect.target='_blank';status.syyDirect.rel='noopener noreferrer';status.appendChild(status.syyDirect);
     }
     var direct=new URL(frame.dataset.src,location.href);direct.searchParams.delete('channel');direct.searchParams.delete('parentOrigin');direct.search='?page=login';status.syyDirect.href=direct.href;status.syyDirect.hidden=true;
-    status.hidden=false;status.syyRetry.hidden=true;status.syyTitle.innerHTML='<span class="syy-sr-only">กำลังเปิดหน้า</span>';
-    status.syyMessage.innerHTML='<span class="sk" style="width:min(360px,65vw);height:10px"></span>';
-    function delayed(code){if(frame.dataset.ready==='true')return;clearTimeout(frame.syyOpenTimer);clearTimeout(frame.syySlowTimer);var unavailable=code==='AUTH_UNAVAILABLE';syyFrameTrace(frame,'open-error',code);status.syyTitle.textContent=unavailable?'ยังตรวจสอบการเชื่อมต่อไม่ได้':'ยังเปิดหน้าไม่สำเร็จ';status.syyMessage.textContent=unavailable?'ระบบตรวจบัญชีไม่พร้อมชั่วคราว กรุณาลองเปิดหน้าอีกครั้ง':'ลองเปิดเมนูอีกครั้ง หรือเข้าสู่ระบบในแท็บใหม่';status.syyRetry.hidden=false;status.syyDirect.hidden=false;}
+    status.hidden=true;status.syyRetry.hidden=true;status.classList.remove('syy-slow');
+    status.syyTitle.textContent='';status.syyMessage.textContent='';
+    if(frame.id==='iframe-'+window.syyNavCurrent)syyPresentPage(window.syyNavCurrent);
+    function delayed(code){
+      if(frame.dataset.ready==='true')return;
+      clearTimeout(frame.syyOpenTimer);clearTimeout(frame.syySlowTimer);
+      var unavailable=code==='AUTH_UNAVAILABLE';
+      syyFrameTrace(frame,'open-error',code);
+      status.syyTitle.textContent=unavailable?'ยังตรวจสอบการเชื่อมต่อไม่ได้':'ยังเปิดหน้าไม่สำเร็จ';
+      status.syyMessage.textContent=unavailable?'ระบบตรวจบัญชีไม่พร้อมชั่วคราว กรุณาลองเปิดหน้าอีกครั้ง':'ลองเปิดเมนูอีกครั้ง หรือเข้าสู่ระบบในแท็บใหม่';
+      status.classList.remove('syy-slow');
+      status.hidden=false;status.syyRetry.hidden=false;status.syyDirect.hidden=false;
+      if(frame.id==='iframe-'+window.syyNavCurrent)syyPresentPage(window.syyNavCurrent);
+    }
     if(!frame.dataset.channel){delayed('FRAME_CHANNEL_UNAVAILABLE');return;}
     frame.syyDelayed=delayed;frame.onerror=function(){delayed('FRAME_ERROR');};frame.syyOpenTimer=setTimeout(function(){delayed('FRAME_TIMEOUT');},30000);
     frame.onload=function(){if(frame.syyTrace)frame.syyTrace.frameLoadMs=Math.max(0,Math.round(performance.now()-frame.syyTrace.started));};
-    frame.syySlowTimer=setTimeout(function(){if(frame.dataset.ready!=='true'){status.syyMessage.textContent='';status.syyDirect.hidden=false;}},10000);
+    frame.syySlowTimer=setTimeout(function(){
+      if(frame.dataset.ready==='true')return;
+      status.classList.add('syy-slow');status.syyDirect.hidden=false;status.hidden=false;
+    },10000);
     const route=frame.id.slice(7), channel=frame.dataset.channel;
     function navigate(){
       if(frame.dataset.channel!==channel||frame.dataset.ready==='true')return;
@@ -863,6 +884,34 @@
     var mb=document.getElementById('mobile-'+mobileId); if(mb) mb.classList.add('active');
     document.getElementById('sidebar').classList.remove('open');
 
+    var frame=document.getElementById('iframe-'+id);
+    if(frame && !frame.src && frame.dataset.src && !frame.syyStatus)syyOpenFrame(frame,false);
+    else syyPresentPage(id);
+    if(id==='home'&&!DASH.loaded&&!DASH.loading)dashLoad();
+    if(frame?.dataset.ready==='true')syyPostFrame(frame,{action:'PAGE_ACTIVATED'});
+  }
+
+  // Keep the last usable view inert until the destination can paint its own skeleton.
+  // A late readiness/error signal from another route must never switch the active view.
+  function syyPresentPage(id){
+    var frame=document.getElementById('iframe-'+id);
+    var waiting=frame?.dataset.ready==='false'&&frame.syyStatus?.syyRetry.hidden;
+    document.querySelectorAll('.syy-staged').forEach(function(el){el.classList.remove('syy-staged');});
+    document.querySelectorAll('.syy-leaving').forEach(function(el){el.inert=false;el.classList.remove('syy-leaving');});
+    document.querySelectorAll('.menu-item[aria-busy]').forEach(function(el){el.removeAttribute('aria-busy');});
+    document.getElementById('syyNavAnnouncement').textContent=waiting?'กำลังเปิดหน้า '+LABEL_OF[id]:'';
+    if(waiting){
+      document.getElementById('menu-'+id)?.setAttribute('aria-busy','true');
+      var current=document.querySelector('.form-wrapper.active iframe');
+      var keep=current?current.dataset.ready==='true':DASH.loaded;
+      if(keep){
+        document.querySelectorAll('.form-wrapper.active,.main>.page-head,.main>#syyDataStatus,#homeScreen').forEach(function(el){
+          el.inert=true;el.classList.add('syy-leaving');
+        });
+        frame.parentElement.classList.add('syy-staged');
+        return;
+      }
+    }
     document.getElementById('crumbGroup').innerText = GROUP_OF[id]||'';
     document.getElementById('crumbPage').innerText  = LABEL_OF[id]||'';
 
@@ -874,15 +923,7 @@
     document.getElementById('headActions').style.display = isHome?'flex':'none';
     document.querySelectorAll('.form-wrapper').forEach(function(f){ f.classList.remove('active'); });
 
-    if(isHome){
-      if(!DASH.loaded&&!DASH.loading)dashLoad();
-      return;
-    }
-    var frame=document.getElementById('iframe-'+id);
-    if(frame && !frame.src && frame.dataset.src && !frame.syyStatus)syyOpenFrame(frame,false);
-    var wrap=document.getElementById(id+'Form');
-    if(wrap) wrap.classList.add('active');
-    if(frame?.dataset.ready==='true')syyPostFrame(frame,{action:'PAGE_ACTIVATED'});
+    if(frame)frame.parentElement.classList.add('active');
   }
 
   /* ═══ ⌘K ═══ */

@@ -126,7 +126,9 @@ async function main(){
   });
   await check('Google-style cross-origin wrappers preserve authenticated menu readiness and frame ownership',async()=>{
     const nested=await browser.newContext({viewport:{width:1365,height:950}});
-    const files={brands:'Master_Brands.html',products:'Master_Products.html',profile:'Profile.html',manageusers:'Manage_Users.html'};
+    const files={brands:'Master_Brands.html',products:'Master_Products.html',profile:'Profile.html',manageusers:'Manage_Users.html',
+      categories:'Master_Categories.html',customers:'Master_Customers.html',zones:'Master_Zones.html',cars:'Master_Cars.html',
+      vendors:'Master_Vendors.html',stockissue:'StockIssue.html',orders:'Purchase_Orders.html',quotation:'Quotation.html',taxinvoice:'Master_Tax_Invoice.html'};
     await nested.route('**/*',async route=>{
       const u=new URL(route.request().url());if(!['script.google.com','child-script.googleusercontent.com','shell-script.googleusercontent.com'].includes(u.hostname))return route.abort();
       let html;
@@ -142,9 +144,12 @@ async function main(){
       await route.fulfill({contentType:'text/html; charset=utf-8',body:html});
     });
     const p=await nested.newPage();const errors=[];p.on('pageerror',e=>errors.push(e.message));await p.goto('https://shell-script.googleusercontent.com/app');
+    assert.equal(await p.locator('.form-wrapper iframe').count(),Object.keys(files).length);
     for(const id of Object.keys(files)){
       if(id==='profile')await p.evaluate(()=>switchPage('profile'));else await p.locator('#menu-'+id).click();
       await p.waitForFunction(id=>document.getElementById('iframe-'+id).dataset.ready==='true',id);
+      assert.equal(await p.locator('.form-wrapper.active').getAttribute('id'),id+'Form');
+      assert.equal(await p.locator('.syy-frame-status .sk,.syy-leaving,.syy-staged').count(),0,id);
       assert.equal(await p.locator('#'+id+'Form .syy-frame-status').isVisible(),false);
       assert.equal(await p.evaluate(id=>document.getElementById('iframe-'+id).syyOrigin,id),'https://child-script.googleusercontent.com');
     }
@@ -2076,16 +2081,42 @@ async function main(){
     await p.evaluate(()=>{dashVersion='v2';auditNow+=1000;});await p.locator('#btnRefresh').click();await p.waitForFunction(()=>!DASH.loading);assert.doesNotMatch(await p.locator('#lastUpdated').innerText(),/Cache|ตรวจล่าสุด/);assert((await p.evaluate(()=>DASH.lastFullLoad))>age);
     await p.evaluate(()=>apiFailure='getDashboardBootstrap');await p.locator('#btnRefresh').click();await p.waitForFunction(()=>!DASH.loading);assert.match(await p.locator('#lastUpdated').innerText(),/โหลดไม่สำเร็จ/);assert.equal(await p.evaluate(()=>DASH.products.length),1);assert.deepEqual(p.errors,[]);await p.close();
   });
-  await check('lazy menu frames show loading, allow explicit retry after timeout and reject the previous frame channel',async()=>{
-    const p=await pageFor('index.html');const held=[];await p.route('**/*page=brands*',route=>{held.push(route);});await p.clock.install();await p.locator('#menu-brands').click();await p.waitForFunction(()=>document.getElementById('iframe-brands').syyStatus&&!document.getElementById('iframe-brands').syyStatus.hidden);
-    assert.equal(await p.locator('#brandsForm .syy-frame-status strong .syy-sr-only').count(),1);assert.equal(await p.locator('#brandsForm .syy-frame-status button').isVisible(),false);assert.equal(await p.locator('#brandsForm .syy-frame-status .sk').count(),1);const oldChannel=await p.locator('#iframe-brands').getAttribute('data-channel');
+  await check('lazy menu frames never paint a second skeleton, allow explicit retry after timeout and reject the previous frame channel',async()=>{
+    const p=await pageFor('index.html');const held=[];await p.route('**/*page=brands*',route=>{held.push(route);});await p.clock.install();await p.locator('#menu-brands').click();
+    await p.locator('#menu-brands[aria-busy=true]').waitFor();
+    assert.match(await p.locator('#syyNavAnnouncement').textContent(),/กำลังเปิดหน้า/);
+    assert.equal(await p.locator('#homeScreen[inert]').isVisible(),true);
+    assert.equal(await p.locator('#brandsForm .syy-frame-status').isVisible(),false);
+    assert.equal(await p.locator('#brandsForm .syy-frame-status .sk').count(),0);const oldChannel=await p.locator('#iframe-brands').getAttribute('data-channel');
     await p.clock.fastForward(10001);const direct=p.locator('#brandsForm .syy-frame-status a');assert.equal(await direct.isVisible(),true);const directUrl=new URL(await direct.getAttribute('href'));assert.equal(directUrl.searchParams.get('page'),'login');assert.equal(directUrl.searchParams.has('token'),false);assert.equal(directUrl.searchParams.has('channel'),false);assert.equal(directUrl.searchParams.has('parentOrigin'),false);assert.equal(await direct.getAttribute('target'),'_blank');assert.match(await direct.getAttribute('rel'),/noopener/);
     await p.clock.fastForward(21000);assert.match(await p.locator('#brandsForm .syy-frame-status').innerText(),/ยังเปิดหน้าไม่สำเร็จ/);assert.equal(held.length,1,'timeout must not start automatic requests');
     await p.locator('#brandsForm .syy-frame-status button').click();const newChannel=await p.locator('#iframe-brands').getAttribute('data-channel');assert.notEqual(newChannel,oldChannel);await p.waitForFunction(()=>document.getElementById('iframe-brands').dataset.ready==='false');
-    await p.evaluate(oldChannel=>{const f=document.getElementById('iframe-brands');window.dispatchEvent(new MessageEvent('message',{source:f.contentWindow,origin:location.origin,data:{action:'PAGE_READY',channel:oldChannel}}));},oldChannel);assert.equal(await p.locator('#brandsForm .syy-frame-status').isVisible(),true);
+    await p.evaluate(oldChannel=>{const f=document.getElementById('iframe-brands');window.dispatchEvent(new MessageEvent('message',{source:f.contentWindow,origin:location.origin,data:{action:'PAGE_READY',channel:oldChannel}}));},oldChannel);
+    assert.equal(await p.locator('#iframe-brands').getAttribute('data-ready'),'false');
+    assert.equal(await p.locator('#brandsForm .syy-frame-status').isVisible(),false);
     await p.unroute('**/*page=brands*');for(const route of held)await route.continue().catch(()=>{});await p.clock.resume();await p.frameLocator('#iframe-brands').locator('#searchInput').waitFor({state:'visible'});
     await p.waitForFunction(()=>document.getElementById('iframe-brands').dataset.ready==='true');assert.equal(await p.locator('#brandsForm .syy-frame-status').isVisible(),false);assert.equal(await p.locator('#iframe-brands').isVisible(),true);
     await p.locator('#menu-products').click();await p.frameLocator('#iframe-products').locator('#productBody .view').waitFor({state:'visible'});await p.locator('#menu-brands').click();assert.equal(await p.locator('#brandsForm .syy-frame-status').isVisible(),false);assert.deepEqual(p.errors,[]);await p.close();
+  });
+  await check('lazy menu frames retain only the last usable view on fast switches and never steal focus on late completion',async()=>{
+    const p=await pageFor('index.html','admin');
+    await p.locator('#menu-brands').click();
+    await p.frameLocator('#iframe-brands').locator('#searchInput').waitFor();
+    const held=[];
+    await p.route('**/*page=categories*',r=>{held.push(r);});
+    const requested=p.waitForRequest('**/*page=categories*');
+    await p.locator('#menu-categories').click();await requested;
+    assert.equal(await p.locator('#brandsForm[inert] iframe').isVisible(),true);
+    assert.equal(await p.locator('.syy-frame-status:visible,.syy-frame-status .sk').count(),0);
+    await p.locator('#menu-products').click();
+    await p.frameLocator('#iframe-products').locator('#productBody .view').waitFor();
+    for(const r of held)await r.continue();
+    await p.waitForFunction(()=>document.getElementById('iframe-categories').dataset.ready==='true');
+    assert.equal(await p.locator('.form-wrapper.active').getAttribute('id'),'productsForm');
+    assert.equal(await p.locator('.syy-leaving,.syy-staged,.menu-item[aria-busy]').count(),0);
+    await p.locator('#menu-categories').click();
+    await p.frameLocator('#iframe-categories').locator('#searchInput').waitFor();
+    assert.equal(held.length,1);assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Profile and user-management frames announce readiness even without business freshness registration',async()=>{
     const p=await pageFor('index.html','admin');
