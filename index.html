@@ -129,6 +129,10 @@
     #dashFastMovers,#dashSlowMovers,#dashAging{min-height:230px}
     #dashHealthCard{flex:none;min-width:0;overflow:hidden;display:flex;flex-direction:column}
     #dashHealthCard .table-wrap{max-height:480px;min-height:220px}
+    .dash-scroll{overflow-anchor:none;scrollbar-gutter:stable;scrollbar-color:#94abc5 transparent}
+    .dash-scroll tbody.dash-window::before,.dash-scroll tbody.dash-window::after{content:"";display:table-row;height:var(--above,0px)}
+    .dash-scroll tbody.dash-window::after{height:var(--below,0px)}
+    .dash-scroll:focus-visible{outline:2px solid #2875c7;outline-offset:-2px}
     .dash-chip{display:inline-flex;align-items:center;gap:3px;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:500}
 
     .dash-alert-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(196px,1fr));gap:12px}
@@ -297,7 +301,6 @@
 
         <div class="pager">
           <div class="info" id="dashHealthFoot">—</div>
-          <div style="display:flex;gap:6px;align-items:center"><button type="button" class="btn btn-ghost" id="dashHealthPrev" onclick="dashChangeHealthPage(-1)" disabled>ก่อนหน้า</button><span id="dashHealthPageLabel" aria-live="polite">—</span><button type="button" class="btn btn-ghost" id="dashHealthNext" onclick="dashChangeHealthPage(1)" disabled>ถัดไป</button></div>
           <span style="font-size:12px;color:var(--faint)">ข้อมูลจากใบเบิก / ใบขาย / ใบรับเข้า · กดรีเฟรชเพื่อตรวจข้อมูลล่าสุด</span>
         </div>
       </div>
@@ -994,7 +997,7 @@
     loaded:false, loading:false, pendingDelta:false, lastLoad:0, lastFullLoad:0, nextReconcile:0, lastSync:'', products:[], movements:[],
     byDay:{}, byMonth:{}, byYear:{}, byProductMonth:{}, lastOut:{}, lastSale:{}, qty6mo:{}, health:null,
     gran:'m', year:Number(businessDate().slice(0,4)), month:Number(businessDate().slice(5,7))-1, day:Number(businessDate().slice(8,10)),
-    tab:'low', deadRule:90, search:'', fCat:'', fBrand:'', fPart:'', healthPage:1, healthCriteria:'',
+    tab:'low', deadRule:90, search:'', fCat:'', fBrand:'', fPart:'', healthWindow:{}, healthCriteria:'',
     sortKey:'value', sortDir:'desc', openCode:null, docType:null
   };
   var DASH_LOW_BUFFER=0.20, DASH_OVER_MONTHS=6, DASH_YEARS_BACK=4, DASH_RECONCILE_MS=900000;
@@ -1002,7 +1005,76 @@
   var DASH_M_FULL=['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
   var DASH_CAT_PALETTE=['#005088','#0a6fb8','#2a8fd4','#5ba9de','#7cb3d4','#93c5fd','#b6d7ef'];
 
+  // A real scrollbar spans all filtered rows. Spacers are CSS boxes, never
+  // fake records that could shift grid actions or leak into Excel exports.
+  function dashWindowRows(body,rows,state,paint,label,onScroll){
+    const host=body.closest('.table-wrap,.dash-drawer-body,.ex-scroll'),size=50;
+    const last=Math.max(0,rows.length-size);
+    let start=Math.min(last,state.start||0),height=state.height||62;
+    host.classList.add('dash-scroll');
+    host.tabIndex=0;host.setAttribute('role','region');host.setAttribute('aria-label',label);
+    body.classList.add('dash-window');
+    const table=body.closest('table');
+    table.setAttribute('aria-rowcount',rows.length+1);
+    function draw(next,initial=false,atEnd=false){
+      const oldTop=host.scrollTop;
+      // Keep a common row at its measured pixel position even with wrapped names.
+      const shared=Math.max(start,next),anchor=initial?null:body.rows[shared-start];
+      const y=anchor?.getBoundingClientRect().top;
+      const focus=body.contains(document.activeElement)?document.activeElement:null;
+      const focusIndex=focus?.closest('tr')?start+focus.closest('tr').sectionRowIndex:-1;
+      const action=focus?.dataset.do;
+      const slice=rows.slice(next,next+size);
+      paint(slice);
+      start=next;
+      for(let i=0;i<body.rows.length;i++)body.rows[i].setAttribute('aria-rowindex',String(start+i+2));
+      if(initial&&!state.height&&slice.length&&body.rows.length){
+        const h=body.rows[slice.length-1].getBoundingClientRect().bottom-body.rows[0].getBoundingClientRect().top;
+        if(h>0)height=h/slice.length;
+      }
+      body.style.setProperty('--above',Math.round(start*height)+'px');
+      body.style.setProperty('--below',Math.round((rows.length-start-slice.length)*height)+'px');
+      const replacement=body.rows[shared-start];
+      if(atEnd)host.scrollTop=host.scrollHeight;
+      else if(initial)host.scrollTop=state.top||0;
+      else if(anchor&&replacement)host.scrollTop+=replacement.getBoundingClientRect().top-y;
+      else host.scrollTop=oldTop;
+      if(focus){
+        const row=body.rows[focusIndex-start];
+        const match=action&&row?Array.from(row.querySelectorAll('button')).find(b=>b.dataset.do===action):null;
+        (match||row?.querySelector('button')||row||host).focus({preventScroll:true});
+      }
+      Object.assign(state,{start,height,top:host.scrollTop});
+    }
+    host.onscroll=null;
+    draw(start,true);
+    host.onscroll=function(){
+      if(!host.isConnected||!host.clientHeight||!rows.length||!body.rows.length)return;
+      const bottom=host.scrollHeight-host.clientHeight-host.scrollTop;
+      const moved=host.scrollTop!==state.top,down=host.scrollTop>state.top;
+      if(!moved)return;
+      if(last){
+        const top=host.getBoundingClientRect().top,first=body.rows[0].getBoundingClientRect().top-top;
+        const end=body.rows[body.rows.length-1].getBoundingClientRect().bottom-top-host.clientHeight;
+        let next=start;
+        if(host.scrollTop<=1)next=0;
+        else if(bottom<=1)next=last;
+        else if(first>height||end< -height)next=Math.round(host.scrollTop/height)-14;
+        else if(first> -5*height&&start>0)next=start-20;
+        else if(end<5*height&&start<last)next=start+20;
+        next=Math.max(0,Math.min(last,next));
+        if(next!==start)draw(next,false,bottom<=1);
+      }
+      state.top=host.scrollTop;
+      if(onScroll)onScroll(host,down);
+    };
+  }
   function dashInitialState(failed){
+    document.querySelector('#dashHealthCard .table-wrap').onscroll=null;
+    DASH.healthWindow={};
+    const oldBody=document.getElementById('dashHealthBody');
+    oldBody.classList.remove('dash-window');
+    oldBody.closest('table').removeAttribute('aria-rowcount');
     executiveDashboard.initial(failed);
     dashRenderPeriodControls();dashRenderHealthHead(true);
     document.getElementById('dashPeriodLabel').textContent=dashPeriod().periodLabel;
@@ -1019,7 +1091,7 @@
   }
   function dashLoadingState(busy){
     document.getElementById('homeScreen').setAttribute('aria-busy',String(busy));
-    document.querySelectorAll('#headActions button:not(#btnRefresh),#headActions select,#dashHealthCard input,#dashHealthCard select,#dashHealthCard button:not(#dashHealthPrev):not(#dashHealthNext)').forEach(function(el){el.disabled=!DASH.loaded;});
+    document.querySelectorAll('#headActions button:not(#btnRefresh),#headActions select,#dashHealthCard input,#dashHealthCard select,#dashHealthCard button').forEach(function(el){el.disabled=!DASH.loaded;});
     if(DASH.catalogPreview){
       document.getElementById('dashSearch').disabled=false;
       document.querySelectorAll('#dashHealthBody .view').forEach(function(button){button.disabled=false;});
@@ -1043,27 +1115,24 @@
   function dashRenderCatalogPreview(){
     var failed=DASH.catalogPreviewFailed, pending=failed?'โหลดประวัติไม่สำเร็จ':null;
     var query=(DASH.search||'').trim().toLowerCase();
-    if(query!==DASH.previewQuery){DASH.previewQuery=query;DASH.previewPage=1;}
+    if(query!==DASH.previewQuery){DASH.previewQuery=query;DASH.healthWindow={};}
     if(DASH.previewSource!==DASH.products){
       DASH.previewSource=DASH.products;
       DASH.previewRows=DASH.products.slice().sort(function(a,b){return num(b.currentStock)*num(b.costPrice)-num(a.currentStock)*num(a.costPrice);});
     }
     var rows=query?DASH.previewRows.filter(function(p){return dashProductMatches(p,query);}):DASH.previewRows;
-    var pages=Math.max(1,Math.ceil(rows.length/50));
-    DASH.previewPage=Math.max(1,Math.min(pages,DASH.previewPage||1));
-    var offset=(DASH.previewPage-1)*50;
+    const body=document.getElementById('dashHealthBody');
     var cells=function(value){return '<td style="padding:10px 14px">'+(value===null?'<span class="sk" aria-hidden="true"></span>':esc(value))+'</td>';};
-    document.getElementById('dashHealthBody').innerHTML=rows.slice(offset,offset+50).map(function(p){
-      return '<tr>'+cells(p.productCode)+cells(p.productName)+cells(p.categoryName||'')+cells(num(p.currentStock))+cells(num(p.minStock))+
-        cells(pending)+cells('฿'+Math.round(num(p.currentStock)*num(p.costPrice)).toLocaleString())+cells(pending)+cells(pending)+
-        '<td><button class="btn btn-icon view" title="ดูข้อมูล" onclick="openView(\''+escJs(p.productCode)+'\')">🔍</button></td></tr>';
-    }).join('')||emptyStateHtml(DASH_COLS.length,{title:query?'ไม่พบสินค้าที่ค้นหา':'ยังไม่มีข้อมูลสินค้า'});
+    dashWindowRows(body,rows,DASH.healthWindow,slice=>{
+      body.innerHTML=slice.map(function(p){
+        return '<tr>'+cells(p.productCode)+cells(p.productName)+cells(p.categoryName||'')+cells(num(p.currentStock))+cells(num(p.minStock))+
+          cells(pending)+cells('฿'+Math.round(num(p.currentStock)*num(p.costPrice)).toLocaleString())+cells(pending)+cells(pending)+
+          '<td><button class="btn btn-icon view" title="ดูข้อมูล" onclick="openView(\''+escJs(p.productCode)+'\')">🔍</button></td></tr>';
+      }).join('')||emptyStateHtml(DASH_COLS.length,{title:query?'ไม่พบสินค้าที่ค้นหา':'ยังไม่มีข้อมูลสินค้า'});
+    },'ข้อมูลสินค้าระหว่างโหลดประวัติ',()=>{DASH.previewInteracted=true;});
     document.getElementById('dashHealthTabs').textContent='สินค้าทั้งหมด · ตัวกรองจากประวัติยังไม่พร้อม';
     document.getElementById('dashHealthBody').setAttribute('aria-label','รายการสินค้า · ประวัติและยอดสรุปยังไม่พร้อม');
     document.getElementById('dashHealthFoot').textContent='พบ '+rows.length.toLocaleString()+' รายการ';
-    document.getElementById('dashHealthPageLabel').textContent=DASH.previewPage+' / '+pages;
-    document.getElementById('dashHealthPrev').disabled=DASH.previewPage<=1;
-    document.getElementById('dashHealthNext').disabled=DASH.previewPage>=pages;
   }
   function dashCatalogEpoch(){return syyCacheEpoch(syyReadPolicy('getAllProducts',[{compact:true}]).scopes);}
   function dashRequestBootstrap(options,success,failure){
@@ -1108,7 +1177,7 @@
         clearTimeout(dashSearchTimer);
         DASH.search=document.getElementById('dashSearch').value;
         DASH.tab='all';
-        DASH.healthPage=DASH.previewQuery===DASH.search.trim().toLowerCase()?DASH.previewPage:1;
+        if(DASH.previewQuery!==DASH.search.trim().toLowerCase())DASH.healthWindow={};
         DASH.healthCriteria=dashHealthCriteria();
       }
       DASH.catalogPreview=false;DASH.previewInteracted=false;DASH.previewSource=null;DASH.previewRows=null;
@@ -1701,54 +1770,50 @@
     DASH._codes = sorted.map(function(r){return r.code;});
     DASH._sortedRows = sorted;
     var criteria=dashHealthCriteria();
-    if(criteria!==DASH.healthCriteria){DASH.healthCriteria=criteria;DASH.healthPage=1;}
-    var pages=Math.max(1,Math.ceil(sorted.length/50));DASH.healthPage=Math.max(1,Math.min(pages,DASH.healthPage));
-    var offset=(DASH.healthPage-1)*50;
-
+    if(criteria!==DASH.healthCriteria){DASH.healthCriteria=criteria;DASH.healthWindow={};}
     dashRenderHealthHead(false);
 
     var tbody=document.getElementById('dashHealthBody');
-    syyListGrid(tbody,{key:'dashboard',columns:DASH_COLS.slice(0,-1).map(([label,col])=>({
+    const columns=DASH_COLS.slice(0,-1).map(([label,col])=>({
       label,col,type:NUMK[col]?'number':'text',value:r=>col==='name'?r.p.productName:col==='cat'?r.p.categoryName:r[col]
-    })),page:sorted.slice(offset,offset+50),filtered:sorted,all:DASH.health.rows,open:r=>dashOpenProduct(r.code),
-      allFields:dashReportFields(),exportButton:document.getElementById('btnDashExport')});
-    if(!DASH.products.length){
-      tbody.innerHTML=emptyStateHtml(10,{icon:'🛒',title:'ยังไม่มีข้อมูลสินค้า',sub:'เพิ่มสินค้าในเมนู “จัดการสินค้า”',actions:[{label:'ไปที่จัดการสินค้า',primary:true,onclick:"switchPage('products')"}]});
-    } else if(!sorted.length){
-      tbody.innerHTML=emptyStateHtml(10,{icon:'✓',title:'ไม่พบรายการในเกณฑ์นี้',sub:'ลองลดคำค้นหรือล้างตัวกรอง',actions:[{label:'ล้างตัวกรอง',primary:true,onclick:'dashClearFilters()'}]});
-    } else {
-      tbody.innerHTML = sorted.slice(offset,offset+50).map(function(r){
-        var p=r.p;
-        var qtyStyle = r.qty<=0?'color:var(--danger);font-weight:600':(r.qty<=r.rop?'color:var(--warn);font-weight:600':'color:var(--ink)');
-        var sel = DASH.openCode===r.code;
-        return '<tr style="border-bottom:1px solid var(--line-soft);cursor:pointer;'+(sel?'background:var(--primary-soft)':'')+'">'+
-          '<td class="dash-mono" style="padding:10px 14px;font-size:12.5px;color:var(--primary);white-space:nowrap">'+esc(r.code)+'</td>'+
-          '<td style="padding:10px 14px;color:var(--ink)">'+esc(p.productName)+'<span style="color:var(--faint);font-size:12px"> · '+esc(p.brandName)+'</span></td>'+
-          '<td style="padding:10px 14px;color:var(--muted);font-size:12.5px;white-space:nowrap">'+esc(p.categoryName)+'</td>'+
-          '<td class="dash-mono" style="padding:10px 14px;text-align:right"><span style="'+qtyStyle+'">'+r.qty+'</span></td>'+
-          '<td class="dash-mono" style="padding:10px 14px;text-align:right;color:var(--faint)">'+r.rop+'</td>'+
-          '<td class="dash-mono" style="padding:10px 14px;text-align:right;color:var(--muted)">'+(r.rate>0?r.rate.toFixed(1):'—')+'</td>'+
-          '<td class="dash-mono" style="padding:10px 14px;text-align:right;color:#334155;white-space:nowrap">฿'+Math.round(r.value).toLocaleString()+'</td>'+
-          '<td class="dash-mono" style="padding:10px 14px;text-align:center;color:var(--muted)">'+(r.idle===null?'—':r.idle)+'</td>'+
-          '<td style="padding:10px 14px;white-space:nowrap"><span style="'+dashTagStyle(r.tone)+'">'+esc(r.tag)+'</span></td>'+
-          '<td style="padding:7px 14px;text-align:right;white-space:nowrap"><span class="row-actions">'+
-            '<button class="btn btn-icon view" title="ดูข้อมูล" onclick="event.stopPropagation();openView(\''+escJs(r.code)+'\')">🔍</button>'+
-            (USER_ROLE==='viewer'?'':'<button class="btn btn-icon edit" title="แก้ไข" onclick="event.stopPropagation();openEdit(\''+escJs(r.code)+'\')">✏️</button>')+
-          '</span></td></tr>';
-      }).join('');
-    }
+    }));
+    const fields=dashReportFields();
+    dashWindowRows(tbody,sorted,DASH.healthWindow,slice=>{
+      if(!DASH.products.length){
+        tbody.innerHTML=emptyStateHtml(10,{icon:'🛒',title:'ยังไม่มีข้อมูลสินค้า',sub:'เพิ่มสินค้าในเมนู “จัดการสินค้า”',actions:[{label:'ไปที่จัดการสินค้า',primary:true,onclick:"switchPage('products')"}]});
+      } else if(!sorted.length){
+        tbody.innerHTML=emptyStateHtml(10,{icon:'✓',title:'ไม่พบรายการในเกณฑ์นี้',sub:'ลองลดคำค้นหรือล้างตัวกรอง',actions:[{label:'ล้างตัวกรอง',primary:true,onclick:'dashClearFilters()'}]});
+      } else {
+        tbody.innerHTML = slice.map(function(r){
+          var p=r.p;
+          var qtyStyle = r.qty<=0?'color:var(--danger);font-weight:600':(r.qty<=r.rop?'color:var(--warn);font-weight:600':'color:var(--ink)');
+          var sel = DASH.openCode===r.code;
+          return '<tr style="border-bottom:1px solid var(--line-soft);cursor:pointer;'+(sel?'background:var(--primary-soft)':'')+'">'+
+            '<td class="dash-mono" style="padding:10px 14px;font-size:12.5px;color:var(--primary);white-space:nowrap">'+esc(r.code)+'</td>'+
+            '<td style="padding:10px 14px;color:var(--ink)">'+esc(p.productName)+'<span style="color:var(--faint);font-size:12px"> · '+esc(p.brandName)+'</span></td>'+
+            '<td style="padding:10px 14px;color:var(--muted);font-size:12.5px;white-space:nowrap">'+esc(p.categoryName)+'</td>'+
+            '<td class="dash-mono" style="padding:10px 14px;text-align:right"><span style="'+qtyStyle+'">'+r.qty+'</span></td>'+
+            '<td class="dash-mono" style="padding:10px 14px;text-align:right;color:var(--faint)">'+r.rop+'</td>'+
+            '<td class="dash-mono" style="padding:10px 14px;text-align:right;color:var(--muted)">'+(r.rate>0?r.rate.toFixed(1):'—')+'</td>'+
+            '<td class="dash-mono" style="padding:10px 14px;text-align:right;color:#334155;white-space:nowrap">฿'+Math.round(r.value).toLocaleString()+'</td>'+
+            '<td class="dash-mono" style="padding:10px 14px;text-align:center;color:var(--muted)">'+(r.idle===null?'—':r.idle)+'</td>'+
+            '<td style="padding:10px 14px;white-space:nowrap"><span style="'+dashTagStyle(r.tone)+'">'+esc(r.tag)+'</span></td>'+
+            '<td style="padding:7px 14px;text-align:right;white-space:nowrap"><span class="row-actions">'+
+              '<button class="btn btn-icon view" title="ดูข้อมูล" onclick="event.stopPropagation();openView(\''+escJs(r.code)+'\')">🔍</button>'+
+              (USER_ROLE==='viewer'?'':'<button class="btn btn-icon edit" title="แก้ไข" onclick="event.stopPropagation();openEdit(\''+escJs(r.code)+'\')">✏️</button>')+
+            '</span></td></tr>';
+        }).join('');
+      }
 
+      syyListGrid(tbody,{key:'dashboard',columns,page:slice,scrollList:true,filtered:sorted,all:DASH.health.rows,
+        open:r=>dashOpenProduct(r.code),allFields:fields,exportButton:document.getElementById('btnDashExport')});
+    },'รายงานสต๊อก');
     var tabValue=list.reduce(function(s,r){return s+r.value;},0);
     document.getElementById('dashTabValue').innerText='฿'+Math.round(tabValue).toLocaleString();
-    document.getElementById('dashHealthFoot').innerText='แสดง '+(sorted.length?offset+1:0)+'–'+Math.min(offset+50,sorted.length)+' จาก '+sorted.length+' รายการ · มูลค่ารวม ฿'+Math.round(tabValue).toLocaleString();
-    document.getElementById('dashHealthPageLabel').textContent=DASH.healthPage+' / '+pages;
-    document.getElementById('dashHealthPrev').disabled=DASH.healthPage<=1;
-    document.getElementById('dashHealthNext').disabled=DASH.healthPage>=pages;
+    document.getElementById('dashHealthFoot').innerText='พบ '+sorted.length.toLocaleString('en-US')+' รายการ · มูลค่ารวม ฿'+Math.round(tabValue).toLocaleString();
     var sortLabelName=(DASH_COLS.filter(function(c){return c[1]===sortKey;})[0]||['—'])[0];
     document.getElementById('dashSortLabel').innerText=sortLabelName+(DASH.sortDir==='asc'?' ↑ น้อย→มาก':' ↓ มาก→น้อย');
   }
-
-  function dashChangeHealthPage(step){if(DASH.catalogPreview){DASH.previewInteracted=true;DASH.previewPage+=step;}else if(DASH.health)DASH.healthPage+=step;else return;dashRenderHealthTableOnly();document.querySelector('#dashHealthCard .table-wrap').scrollTop=0;}
 
   function dashRenderAll(){
     if(!DASH.health) return;
@@ -1777,12 +1842,11 @@
     var summary=sales?[{label:'จำนวนบิลสุทธิ',value:period.cur.salesBills.toLocaleString()+' บิล'},{label:'ยอดขายสุทธิในช่วง',value:money(period.cur.salesValue)},{label:'เฉลี่ยต่อบิลสุทธิ',value:money(period.cur.salesBills?period.cur.salesValue/period.cur.salesBills:0)}]:recv?[{label:'จำนวนใบรับ',value:docs.length.toLocaleString()+' ใบ'},{label:'รับเข้ารวม',value:period.cur.recvQty.toLocaleString()+' ชิ้น'},{label:'มูลค่ารับเข้า',value:money(period.cur.recvValue)}]:[{label:'ตัดออกรวม',value:period.cur.issueQty.toLocaleString()+' ชิ้น'},{label:'มูลค่าทุนสุทธิ',value:money(period.cur.issueValue)},{label:'รายการธุรกรรม',value:docs.length.toLocaleString()}];
     return {icon:sales?'฿':recv?'↓':'↑',iconBg:'var(--primary-soft)',iconColor:'var(--primary)',title:sales?'รายการบิลขาย (Sales Invoices)':recv?'รายการรับเข้าสต๊อก (Goods Receipts)':'รายการตัดสต๊อก (Stock Issues)',subtitle:period.periodLabel+' · เวลาไทย · '+(DASH.docSort==='amount'?'เรียงตามยอดมากไปน้อย':'เรียงรายการล่าสุดก่อน'),summary:summary,
       docs:docs,heads:[['เลขที่บิล','left'],['วันที่–เวลา','left'],['ผู้ทำรายการ','left'],['มูลค่าในช่วง','right'],['สถานะ','left'],['จัดการ','left']],
-      rows:docs.map(function(doc){var known=sales?doc.knownSell:doc.knownCost,action=['admin','staff'].includes(USER_ROLE)&&doc.docNo?'<button type="button" class="btn btn-ghost" data-sales-doc-action="'+esc(doc.docNo)+'" aria-label="ดูรายละเอียดบิล '+esc(dashBillLabel(doc))+'">ดูรายละเอียด</button>':'—';
-        return [{t:dashBillLink(doc),s:mono},{t:syyBillDateHtml(doc),s:mono},{t:esc(doc.user||'ไม่ระบุ'),s:left},{t:known?money(amount(doc)):'—',s:right},{t:syyBillStatusHtml(doc)+(!doc.consistent?'<small>ข้อมูลไม่สอดคล้อง</small>':''),s:left},{t:action,s:left}];}),
+      row:function(doc){var known=sales?doc.knownSell:doc.knownCost,action=['admin','staff'].includes(USER_ROLE)&&doc.docNo?'<button type="button" class="btn btn-ghost" data-sales-doc-action="'+esc(doc.docNo)+'" aria-label="ดูรายละเอียดบิล '+esc(dashBillLabel(doc))+'">ดูรายละเอียด</button>':'—';
+        return [{t:dashBillLink(doc),s:mono},{t:syyBillDateHtml(doc),s:mono},{t:esc(doc.user||'ไม่ระบุ'),s:left},{t:known?money(amount(doc)):'—',s:right},{t:syyBillStatusHtml(doc)+(!doc.consistent?'<small>ข้อมูลไม่สอดคล้อง</small>':''),s:left},{t:action,s:left}];},
       footNote:'แสดง '+docs.length+' ธุรกรรมในช่วงที่เลือก รวมรายการย้อนผลตามวันที่ทำจริง · มูลค่าบิลเต็มและบิลที่เกี่ยวข้องเปิดดูในรายละเอียด'};
   }
-  function dashChangeDocSort(value){DASH.docSort=value==='amount'?'amount':'time';DASH.docPage=1;dashRenderDrawers();}
-  function dashChangeDocPage(delta){var count=dashBuildDocList().rows.length;DASH.docPage=Math.max(1,Math.min(Math.ceil(count/50)||1,(DASH.docPage||1)+delta));dashRenderDrawers();}
+  function dashChangeDocSort(value){DASH.docSort=value==='amount'?'amount':'time';DASH.docWindow={};dashRenderDrawers();}
 
   var dashBillDoc='',dashBillPending=Object.create(null),dashBillFocus=null;
   // Dashboard display only. Keep the stored bill number and document key for lookups.
@@ -1816,7 +1880,7 @@
       document.getElementById('dashBillBody').innerHTML=syyMovementDetailHtml(display);
     },function(err){delete dashBillPending[docNo];failed(syyErrorMessage(err));});
   }
-  function dashOpenDoc(type){ DASH.docType=type;DASH.docPage=1; dashRenderDrawers(); }
+  function dashOpenDoc(type){ DASH.docType=type;DASH.docWindow={};DASH.docSearch=''; dashRenderDrawers(); }
   function dashCloseDoc(){ DASH.docType=null; dashRenderDrawers(); }
 
   function dashOpenProduct(code){ DASH.openCode=code; dashRenderDrawers(); dashRenderHealthTableOnly(); }
@@ -1866,7 +1930,7 @@
   function dashRenderDrawers(){
     var html='';
     if(DASH.docType){
-      var dl=dashBuildDocList(),docPages=Math.max(1,Math.ceil(dl.rows.length/50));DASH.docPage=Math.min(DASH.docPage||1,docPages);var docRows=dl.rows.slice((DASH.docPage-1)*50,DASH.docPage*50);
+      var dl=dashBuildDocList();
       html += '<div class="dash-drawer-mask" onclick="dashCloseDoc()"></div>'+
         '<aside class="dash-drawer" style="width:min(1080px,100vw)">'+
           '<div class="dash-drawer-head"><span style="width:34px;height:34px;flex:none;border-radius:9px;background:'+dl.iconBg+';color:'+dl.iconColor+';font-size:16px;display:flex;align-items:center;justify-content:center">'+dl.icon+'</span>'+
@@ -1875,11 +1939,9 @@
           '<div style="display:grid;grid-template-columns:repeat('+dl.summary.length+',1fr);gap:8px;padding:14px 18px;background:var(--bg);border-bottom:1px solid var(--line)">'+
             dl.summary.map(function(s){ return '<div class="dash-stat-tile"><div style="font-size:11px;color:var(--faint)">'+esc(s.label)+'</div><div class="dash-mono" style="font-size:18px;font-weight:600;color:var(--ink);margin-top:2px">'+s.value+'</div></div>'; }).join('')+
           '</div>'+
-          '<div style="padding:8px 18px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><label>เรียงตาม <select aria-label="เรียงรายการบิล" onchange="dashChangeDocSort(this.value)"><option value="time" '+(DASH.docSort!=="amount"?"selected":"")+'>ล่าสุดก่อน</option><option value="amount" '+(DASH.docSort==="amount"?"selected":"")+'>ยอดมากไปน้อย</option></select></label><button type="button" class="btn btn-ghost" onclick="dashChangeDocPage(-1)" '+(DASH.docPage<=1?'disabled':'')+'>ก่อนหน้า</button><span>หน้า '+DASH.docPage+' / '+docPages+'</span><button type="button" class="btn btn-ghost" onclick="dashChangeDocPage(1)" '+(DASH.docPage>=docPages?'disabled':'')+'>ถัดไป</button></div><div class="dash-drawer-body"><table style="width:100%;font-size:12.5px"><thead><tr style="background:#fff;position:sticky;top:0">'+
+          '<div style="padding:8px 18px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><label>เรียงตาม <select aria-label="เรียงรายการบิล" onchange="dashChangeDocSort(this.value)"><option value="time" '+(DASH.docSort!=="amount"?"selected":"")+'>ล่าสุดก่อน</option><option value="amount" '+(DASH.docSort==="amount"?"selected":"")+'>ยอดมากไปน้อย</option></select></label><input type="search" class="form-control" id="dashDocSearch" style="width:min(260px,100%)" aria-label="ค้นหาบิล" placeholder="ค้นหาเลขบิล / ผู้ทำรายการ / สินค้า" value="'+esc(DASH.docSearch||'')+'"><span id="dashDocCount" aria-live="polite"></span></div><div class="dash-drawer-body"><table style="width:100%;font-size:12.5px"><thead><tr style="background:#fff;position:sticky;top:0">'+
             dl.heads.map(function(h){ return '<th style="text-align:'+h[1]+';padding:9px 14px;font-weight:500;font-size:11.5px;color:var(--faint);border-bottom:1px solid var(--line);background:#fff;white-space:nowrap">'+esc(h[0])+'</th>'; }).join('')+
           '</tr></thead><tbody id="dashDocsGrid">'+
-            (docRows.length? docRows.map(function(row){ return '<tr style="border-bottom:1px solid var(--line-soft)">'+row.map(function(c){ return '<td style="'+c.s+'">'+c.t+'</td>'; }).join('')+'</tr>'; }).join('')
-              : '<tr><td colspan="'+dl.heads.length+'"><div class="empty-state"><div class="ic">📭</div><div class="ti">ไม่มีรายการในช่วงนี้</div></div></td></tr>')+
           '</tbody></table></div>'+
           '<div class="dash-drawer-foot"><span style="font-size:11.5px;color:var(--faint)">'+esc(dl.footNote)+'</span><button type="button" class="btn btn-primary" onclick="dashCloseDoc()">ปิด</button></div>'+
         '</aside>';
@@ -1940,11 +2002,26 @@
     const open=['admin','staff'].includes(USER_ROLE)?r=>dashOpenBill(r.docNo):null;
     if(docsBody){
       const sales=DASH.docType==='sales';
-      syyListGrid(docsBody,{key:'bills-'+DASH.docType,all:dl.docs,filtered:dl.docs,
-        page:dl.docs.slice((DASH.docPage-1)*50,DASH.docPage*50),open,
-        columns:billFields.concat([{col:'user',label:'ผู้ทำรายการ'},
-          {col:'amount',label:'มูลค่าในช่วง',type:'number',value:r=>sales?(r.knownSell?r.amtSell:null):(r.knownCost?r.amtCost:null)},
-          {col:'status',label:'สถานะ',value:syyBillStatus}])});
+      const input=document.getElementById('dashDocSearch');
+      const columns=billFields.concat([{col:'user',label:'ผู้ทำรายการ'},
+        {col:'amount',label:'มูลค่าในช่วง',type:'number',value:r=>sales?(r.knownSell?r.amtSell:null):(r.knownCost?r.amtCost:null)},
+        {col:'status',label:'สถานะ',value:syyBillStatus}]);
+      function filterDocs(){
+        if(DASH.docSearch!==input.value){DASH.docSearch=input.value;DASH.docWindow={};}
+        const words=input.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+        const docs=words.length?dl.docs.filter(doc=>{
+          const text=[doc.user,syyBillLabel(doc),dashBillLabel(doc),...doc.rows.map(r=>r.productName+' '+r.productCode)].join(' ').toLowerCase();
+          return words.every(w=>text.includes(w));
+        }):dl.docs;
+        document.getElementById('dashDocCount').textContent='พบ '+docs.length.toLocaleString()+' รายการ';
+        dashWindowRows(docsBody,docs,DASH.docWindow||(DASH.docWindow={}),slice=>{
+          docsBody.innerHTML=slice.map(doc=>'<tr>'+dl.row(doc).map(c=>'<td style="'+c.s+'">'+c.t+'</td>').join('')+'</tr>').join('')
+            ||emptyStateHtml(dl.heads.length,{title:'ไม่พบรายการตามเงื่อนไข'});
+          syyListGrid(docsBody,{key:'bills-'+DASH.docType,all:dl.docs,filtered:docs,page:slice,scrollList:true,open,columns});
+        },dl.title);
+      }
+      input.oninput=filterDocs;
+      filterDocs();
     }
     if(movesBody)syyListGrid(movesBody,{key:'recentProductMovements',scope:'ทั้งหมดในประวัติล่าสุด',
       all:d.moves,filtered:d.moves,page:d.moves,open,columns:[billFields[1],billFields[0],

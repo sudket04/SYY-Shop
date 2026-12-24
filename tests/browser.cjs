@@ -343,8 +343,8 @@ async function main(){
     assert.equal(new Set(await p.locator('#syy-exec .rank [data-rank]').evaluateAll(a=>a.slice(0,3).map(x=>getComputedStyle(x).backgroundColor))).size,3);
     for(const w of [1920,1080,820,390,320])await fit(w);
     await click('ranking');
-    assert.deepEqual(await ranks(),['1','2','3','4','5','6','7','8']);
-    await click('page:1');assert.deepEqual(await ranks(),['9','10','11','12']);
+    assert.deepEqual(await ranks(),Array.from({length:12},(_,i)=>String(i+1)));
+    assert.equal(await p.locator('#ex-table .pager,#syy-exec [data-do^="page:"]').count(),0);
     await p.locator('#ex-search').fill('SKU9');assert.deepEqual(await ranks(),['10']);
     await p.locator('#ex-search').fill('');
     await p.locator('#syy-exec [data-field="rank"]').selectOption('2');
@@ -368,6 +368,72 @@ async function main(){
     assert.equal(await p.evaluate(()=>apiCalls.length),0);
     assert.deepEqual(p.errors,[]);await p.close();
   });
+  await check('Dashboard virtual window scrolls both ways, restores details and combines local filters without extra reads',async()=>{
+    const p=await pageFor('index.html');
+    await p.evaluate(()=>{
+      DASH.products=Array.from({length:10000},(_,i)=>({...fixtureProduct,id:'K'+i,productCode:'K'+i,
+        productName:'ผ้าเบรกหน้า '+(i%7?'รถยนต์':'รุ่นพิเศษ '.repeat(15))+i,currentStock:i,
+        brandName:i%2?'หนึ่ง':'สอง',partType:i%3?'แท้':'เทียบ',categoryName:'เบรก'}));
+      DASH.movements=[];DASH.pendingOrders=[];apiCalls=[];dashBuildAggregates();dashRenderAll();
+    });
+    const click=key=>p.locator('#syy-exec [data-do="'+key+'"]').first().click({timeout:5000});
+    const scroll=p.locator('#ex-table .ex-scroll'),body=p.locator('#ex-table tbody');
+    await click('tab:2');
+    assert.equal(await body.locator('tr').count(),50);
+    assert.equal(await scroll.locator('table').getAttribute('aria-rowcount'),'10001');
+    const jump=async fraction=>{
+      await scroll.evaluate((el,f)=>el.scrollTop=(el.scrollHeight-el.clientHeight)*f,fraction);
+      await p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+      const visible=await scroll.evaluate(el=>{
+        const clip=el.getBoundingClientRect();
+        return [...el.querySelectorAll('tbody tr')].filter(row=>row.getBoundingClientRect().bottom>clip.top+45&&row.getBoundingClientRect().top<clip.bottom).length;
+      });
+      assert.ok(visible>0,'blank virtual window at '+fraction);
+    };
+    for(const fraction of [.002,.004,.006,.003,0,.5,1])await jump(fraction);
+    assert.equal(await body.locator('tr').count(),50);
+    assert.match(await body.locator('tr').last().innerText(),/K9999/);
+    const top=await scroll.evaluate(el=>el.scrollTop);
+    await click('product:9999');await click('back');
+    assert.ok(Math.abs(await scroll.evaluate(el=>el.scrollTop)-top)<4);
+    await click('up');await p.waitForFunction(()=>document.querySelector('#ex-table tbody tr')?.textContent.includes('K0 '));
+    await p.locator('[data-field="brand"]').selectOption({label:'หนึ่ง'});
+    await p.locator('[data-field="part"]').selectOption({label:'เทียบ'});
+    await click('range');
+    await p.locator('[data-range="low"]').fill('9900');await p.locator('[data-range="high"]').fill('9910');
+    assert.equal(await body.locator('tr').count(),2);assert.match(await body.innerText(),/K9903/);assert.match(await body.innerText(),/K9909/);
+    await p.locator('#ex-search').fill('K9909');assert.equal(await body.locator('tr').count(),1);
+    await p.locator('[data-range="high"]').fill('80');assert.match(await body.innerText(),/ตรวจสอบช่วง/);
+    await click('reset');assert.equal(await scroll.locator('table').getAttribute('aria-rowcount'),'10001');
+    await p.setViewportSize({width:390,height:810});
+    await jump(.4);await jump(1);assert.match(await body.innerText(),/K9999/);await jump(0);
+    assert.equal(await p.evaluate(()=>apiCalls.length),0);assert.deepEqual(p.errors,[]);await p.close();
+  });
+  await check('Dashboard virtual window requests only one more PO cursor on reaching the end and keeps the current search',async()=>{
+    const p=await pageFor('index.html');
+    await p.evaluate(()=>{
+      const old=respond;apiCalls=[];
+      respond=(fn,args)=>{
+        if(fn!=='getPurchaseOrderPageData')return old(fn,args);
+        const next=args[0].cursor==='continue';
+        return {purchaseOrders:Array.from({length:next?5:100},(_,i)=>({poId:'PO-'+(i+(next?100:0)),orderDate:businessDate(),vendorName:'Vendor',vendorId:'V',
+          status:'Received',items:[{productCode:'P1',qty:1,receivedQty:1,costPrice:25}]})),pageInfo:{hasMore:!next,nextCursor:next?null:'continue'}};
+      };
+    });
+    await p.locator('#syy-exec [data-do="tab:3"]').click();
+    await p.waitForFunction(()=>document.querySelector('#ex-table table')?.getAttribute('aria-rowcount')==='101');
+    await p.locator('#ex-search').fill('PO-');
+    await p.evaluate(()=>apiHold='getPurchaseOrderPageData');
+    await p.locator('#ex-table .ex-scroll').evaluate(h=>h.scrollTop=h.scrollHeight);
+    await p.waitForFunction(()=>apiPending.length===1);
+    await p.evaluate(()=>{apiHold='';apiPending.shift()();});
+    await p.waitForFunction(()=>document.querySelector('#ex-table table')?.getAttribute('aria-rowcount')==='106');
+    assert.equal(await p.locator('#ex-search').inputValue(),'PO-');
+    await p.locator('#ex-table .ex-scroll').evaluate(h=>h.scrollTop=h.scrollHeight);
+    await p.waitForFunction(()=>document.querySelector('#ex-table tbody').textContent.includes('PO-104'));
+    assert.equal(await p.evaluate(()=>apiCalls.filter(a=>a.fn==='getPurchaseOrderPageData').length),2);
+    assert.deepEqual(p.errors,[]);await p.close();
+  });
   await check('Loading resilience: Dashboard exposes authenticated stock rows while historical analytics are pending',async()=>{
     const p=await pageFor('index.html');await p.evaluate(()=>{
       syyClearReadCache();DASH.loaded=false;DASH.catalogPrepared=false;DASH.restoredCatalogSection=null;DASH.catalogPreview=false;
@@ -383,8 +449,9 @@ async function main(){
     await p.evaluate(()=>{apiFailure='getDashboardBootstrap';apiPending.splice(0).forEach(fn=>fn());});
     await p.waitForFunction(()=>!DASH.loading);assert.match(await p.locator('#dashHealthBody').innerText(),/Test Part/);assert.match(await p.locator('#dashHealthBody').innerText(),/โหลดประวัติไม่สำเร็จ/);assert.equal(await p.locator('#homeScreen .sk').count(),0);
     const reads=await p.evaluate(()=>apiCalls.length);
-    await p.locator('#dashHealthNext').click();assert.match(await p.locator('#dashHealthBody').innerText(),/PV50/);
-    await p.locator('#dashSearch').fill('PV119');await p.waitForFunction(()=>document.getElementById('dashHealthBody').textContent.includes('PV119'));
+    await p.locator('#dashHealthCard .table-wrap').evaluate(h=>h.scrollTop=h.scrollHeight);
+    await p.waitForFunction(()=>document.querySelector('#dashHealthBody').textContent.includes('PV119'));
+    await p.locator('#dashSearch').fill('PV119');await p.waitForFunction(()=>document.getElementById('dashHealthBody').rows.length===1&&document.getElementById('dashHealthBody').textContent.includes('PV119'));
     assert.equal(await p.locator('#dashHealthBody tr').count(),1);assert.equal(await p.evaluate(()=>apiCalls.length),reads);
     assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getDashboardBootstrap').at(-1).args[0].catalogSection.version),'preview-version');
     const catalogReads=await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getAllProducts').length);
@@ -392,11 +459,11 @@ async function main(){
     assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getAllProducts').length),catalogReads);
     assert.equal(await p.locator('#dashHealthBody').getAttribute('aria-label'),null);assert.deepEqual(p.errors,[]);await p.close();
   });
-  await check('Loading resilience: Dashboard retains preview search scope and page when history arrives',async()=>{
+  await check('Loading resilience: Dashboard retains preview search scope and scroll position when history arrives',async()=>{
     const p=await pageFor('index.html');
     async function holdHistory(){
       await p.evaluate(()=>{
-        syyClearReadCache();DASH.loaded=false;DASH.tab='low';DASH.search='';DASH.previewPage=1;DASH.previewQuery='';DASH.restoredCatalogSection=null;
+        syyClearReadCache();DASH.loaded=false;DASH.tab='low';DASH.search='';DASH.healthWindow={};DASH.previewQuery='';DASH.restoredCatalogSection=null;
         document.getElementById('dashSearch').value='';
         const products=Array.from({length:120},(_,i)=>({...fixtureProduct,productCode:'AUDIT'+i,productName:'Audit stock',currentStock:200,minStock:1}));
         respond=fn=>fn==='getAllProducts'?products:{products,movements:[]};apiHold='getDashboardBootstrap';dashLoad();
@@ -412,9 +479,10 @@ async function main(){
     const calls=await p.evaluate(()=>apiCalls.length);
     await p.locator('#dashHealthTabs button').first().click();assert.match(await p.locator('#dashHealthBody').innerText(),/ไม่พบรายการในเกณฑ์นี้/);
     assert.equal(await p.evaluate(()=>apiCalls.length),calls);
-    await holdHistory();await p.locator('#dashHealthNext').click();await p.locator('#dashHealthNext').click();
+    await holdHistory();await p.locator('#dashHealthCard .table-wrap').evaluate(h=>h.scrollTop=h.scrollHeight);
+    await p.waitForFunction(()=>DASH.previewInteracted&&DASH.healthWindow.start===70);
     await p.evaluate(()=>{apiHold='';apiPending.shift()();});await p.waitForFunction(()=>DASH.loaded&&!DASH.loading);
-    assert.equal(await p.locator('#dashHealthPageLabel').innerText(),'3 / 3');assert.match(await p.locator('#dashHealthBody').innerText(),/AUDIT100/);
+    assert.equal(await p.evaluate(()=>DASH.healthWindow.start),70);assert.match(await p.locator('#dashHealthBody').innerText(),/AUDIT100/);
     assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Loading resilience: Dashboard preview updates local product changes without reloading history',async()=>{
@@ -1335,7 +1403,7 @@ async function main(){
     await p.evaluate(()=>{apiFailure='';documentPager.next(true);});await p.waitForTimeout(35);assert.equal(await p.evaluate(()=>invoicesCache.length),2);assert.equal(await p.evaluate(()=>documentPager.hasMore()),false);assert.equal(await p.locator('.pagination-bar button:visible').count(),0);assert.match(await p.locator('#dashStats').innerText(),/307/);assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Dashboard switches bounded year on demand, coalesces rapid requests and avoids claiming never moved',async()=>{
-    const p=await pageFor('index.html');assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getAllMasterDropdowns').length),0);await p.evaluate(()=>{apiHold='getDashboardBootstrap';dashOnYearSel(DASH.year-1);dashOnYearSel(DASH.year-1);});assert.equal(await p.evaluate(()=>apiPending.length),1);await p.evaluate(()=>{apiHold='';apiPending.shift()();});await p.waitForTimeout(40);assert.equal(await p.evaluate(()=>DASH.loadedYear),await p.evaluate(()=>DASH.year));assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getDashboardBootstrap').at(-1).args[0].year),await p.evaluate(()=>DASH.year));assert.equal(await p.evaluate(()=>DASH.health.rows[0].tag),'ไม่พบในช่วงที่โหลด');assert.deepEqual(p.errors,[]);await p.close();
+    const p=await pageFor('index.html');assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getAllMasterDropdowns').length),0);await p.evaluate(()=>{apiHold='getDashboardBootstrap';dashOnYearSel(DASH.year-1);dashOnYearSel(DASH.year-1);});assert.equal(await p.evaluate(()=>apiPending.length),1);await p.evaluate(()=>{apiHold='';apiPending.shift()();});await p.waitForFunction(()=>!DASH.loading&&DASH.loadedYear===DASH.year,null,{timeout:5000});assert.equal(await p.evaluate(()=>DASH.loadedYear),await p.evaluate(()=>DASH.year));assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getDashboardBootstrap').at(-1).args[0].year),await p.evaluate(()=>DASH.year));assert.equal(await p.evaluate(()=>DASH.health.rows[0].tag),'ไม่พบในช่วงที่โหลด');assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Car edit round-trips model code/note and original updateTime despite background refresh',async()=>{
     const p=await pageFor('Master_Cars.html');await p.evaluate(()=>{respond=(fn,args)=>fn==='getCarsFull'?[{id:'CAR1',Brand:'Brand',Model:'Model',Model_Code:'CODE',Note:'Original',updateTime:'v1'}]:{success:true,id:'CAR1',data:{Brand:'Brand',Model:'Model',Model_Code:args[0].modelCode,Note:args[0].note},updateTime:'v3'};loadTable();});await p.waitForTimeout(25);await p.evaluate(()=>openEditModal('CAR1'));assert.equal(await p.locator('#fModelCode').inputValue(),'CODE');await p.locator('#fNote').fill('Draft');await p.evaluate(()=>{cache[0].updateTime='v2';handleSubmit({preventDefault(){}});});assert.equal(await p.evaluate(()=>apiCalls.find(x=>x.fn==='saveCar').args[0].expectedUpdateTime),'v1');assert.equal(await p.evaluate(()=>apiCalls.find(x=>x.fn==='saveCar').args[0].note),'Draft');assert.deepEqual(p.errors,[]);await p.close();
@@ -2294,12 +2362,21 @@ async function main(){
     await p.evaluate(()=>{apiFailure='getAllMasterDropdowns';apiPending.shift()();syyDraftFlush();});assert.equal(await p.evaluate(()=>syyLocalGet('draft','product').fields.inp_productName),'Unsaved product');
     await p.evaluate(()=>{apiFailure='';apiHold='';syyDrafts.product.adapter.restore(syyLocalGet('draft','product'));});await p.locator('#productModal.active').waitFor();assert.equal(await p.locator('#inp_productName').inputValue(),'Unsaved product');assert.equal(await p.locator('#inp_brandId').inputValue(),'B1');assert.equal(await p.evaluate(()=>apiCalls.some(x=>/^(save|issue|commit)/.test(x.fn))),false);assert.deepEqual(p.errors,[]);await p.close();
   });
-  await check('Dashboard renders only fifty of ten thousand matching rows while search, totals and later-page refresh use the entire data set without RPCs',async()=>{
+  await check('Dashboard renders only fifty of ten thousand matching rows while search, totals and scroll restoration use the entire data set without RPCs',async()=>{
     const p=await pageFor('index.html');await p.locator('#dashMode').click();await p.evaluate(()=>{
       apiCalls=[];DASH.products=Array.from({length:10000},(_,i)=>({...fixtureProduct,id:'P'+String(i).padStart(5,'0'),productCode:'P'+String(i).padStart(5,'0')}));allProducts=DASH.products;DASH.tab='all';DASH.sortKey='code';DASH.sortDir='asc';dashBuildAggregates();dashRenderAll();
     });assert.equal(await p.locator('#dashHealthBody tr').count(),50);assert.equal(await p.evaluate(()=>DASH._sortedRows.length),10000);assert.match(await p.locator('#dashHealthFoot').innerText(),/10,?000/);
-    await p.locator('#dashHealthNext').click();assert.equal(await p.evaluate(()=>DASH.healthPage),2);assert.match(await p.locator('#dashHealthBody tr:first-child').innerText(),/P00050/);await p.evaluate(()=>dashRenderAll());assert.equal(await p.evaluate(()=>DASH.healthPage),2);
-    await p.locator('#dashSearch').fill('P09999');await p.waitForFunction(()=>DASH._sortedRows.length===1);assert.equal(await p.locator('#dashHealthBody tr').count(),1);assert.match(await p.locator('#dashHealthBody').innerText(),/P09999/);assert.equal(await p.locator('#dashHealthPrev').isDisabled(),true);assert.equal(await p.locator('#dashHealthNext').isDisabled(),true);assert.equal(await p.evaluate(()=>apiCalls.length),0);assert.deepEqual(p.errors,[]);await p.close();
+    await p.locator('#dashHealthCard .table-wrap').evaluate(h=>h.scrollTop=h.scrollHeight);
+    await p.waitForFunction(()=>DASH.healthWindow.start===9950);
+    assert.match(await p.locator('#dashHealthBody tr:last-child').innerText(),/P09999/);
+    await p.evaluate(()=>dashRenderAll());assert.equal(await p.evaluate(()=>DASH.healthWindow.start),9950);
+    await p.locator('#btnDashExport').click();
+    const exports=p.locator('dialog.syy-grid-dialog');
+    assert.equal(await exports.locator('input[value="page"]').count(),0);
+    assert.equal(await exports.locator('input[value="filtered"]').isChecked(),true);
+    assert.match(await exports.innerText(),/ทั้งหมดตามตัวกรอง · 10000 รายการ/);
+    await p.keyboard.press('Escape');
+    await p.locator('#dashSearch').fill('P09999');await p.waitForFunction(()=>DASH._sortedRows.length===1);assert.equal(await p.locator('#dashHealthBody tr').count(),1);assert.match(await p.locator('#dashHealthBody').innerText(),/P09999/);assert.equal(await p.locator('#dashHealthPrev,#dashHealthNext').count(),0);assert.equal(await p.evaluate(()=>apiCalls.length),0);assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Sales aliases are clickable by staff, fetch complete recorded details by internal identity and reuse validated cache',async()=>{
     const p=await pageFor('index.html');await p.evaluate(()=>{
@@ -2594,11 +2671,15 @@ async function main(){
     assert.equal(await p.locator('#mvBody tr').count(),15);
     assert.deepEqual(p.errors,[]);await p.close();
   });
-  await check('Bill UX Dashboard shows Thai date, original actor and decimal money, paginates locally and retains net correction ledger',async()=>{
+  await check('Bill UX Dashboard shows Thai date, original actor and decimal money, scrolls locally and retains net correction ledger',async()=>{
     const p=await pageFor('index.html');await p.evaluate(()=>{
       DASH.loaded=true;DASH.loading=false;DASH.year=2026;DASH.month=9;DASH.gran='m';DASH.movements=Array.from({length:65},(_,i)=>{var timestamp=new Date(Date.UTC(2026,9,28,17,1,i)).toISOString();return {id:'B'+i,docNo:'B'+i,billNo:'SI-20261029-'+String(i+1).padStart(4,'0'),timestamp,ts:new Date(timestamp),type:'OUT',reason:'ขายหน้าร้าน',qty:1,unitPrice:10.25+i/100,costPrice:1,user:'original-actor',issueStatus:i===2?'replaced':'active',productCode:'P1'};});dashBuildAggregates();dashOpenDoc('sales');
     });const calls=await p.evaluate(()=>apiCalls.length);assert.equal(await p.locator('#dashDrawerRoot tbody tr').count(),50);assert.match(await p.locator('#dashDrawerRoot').innerText(),/วันที่–เวลา/);assert.match(await p.locator('#dashDrawerRoot').innerText(),/original-actor/);assert.match(await p.locator('#dashDrawerRoot tbody').innerText(),/00:01/);assert.match(await p.locator('#dashDrawerRoot tbody').innerText(),/10\.89/);
-    await p.getByRole('button',{name:'ถัดไป',exact:true}).last().click();assert.equal(await p.locator('#dashDrawerRoot tbody tr').count(),15);await p.locator('select[aria-label="เรียงรายการบิล"]').selectOption('amount');assert.equal(await p.locator('#dashDrawerRoot tbody tr').count(),50);assert.equal(await p.evaluate(()=>apiCalls.length),calls);await p.screenshot({path:path.join(output,'dashboard-bill-date-actor.png')});
+    await p.locator('#dashDrawerRoot .dash-drawer-body').evaluate(h=>h.scrollTop=h.scrollHeight);
+    await p.waitForFunction(()=>DASH.docWindow.start===15);
+    assert.match(await p.locator('#dashDocsGrid tr:last-child').innerText(),/SI-25691029-0001/);
+    await p.locator('#dashDocSearch').fill('SI-20261029-0006');assert.equal(await p.locator('#dashDocsGrid tr').count(),1);
+    await p.locator('#dashDocSearch').fill('');await p.locator('select[aria-label="เรียงรายการบิล"]').selectOption('amount');assert.equal(await p.locator('#dashDrawerRoot tbody tr').count(),50);assert.equal(await p.evaluate(()=>apiCalls.length),calls);await p.screenshot({path:path.join(output,'dashboard-bill-date-actor.png')});
     await p.evaluate(()=>{dashCloseDoc();DASH.docType='sales';DASH.movements=[{id:'old',docNo:'OLD',billNo:'SI-20261028-0001',timestamp:'2026-10-28T05:00:00Z',ts:new Date('2026-10-28T05:00:00Z'),type:'OUT',reason:'ขายหน้าร้าน',qty:5,unitPrice:200,costPrice:100,productCode:'P1',issueStatus:'cancelled'},{id:'reverse',docNo:'REV',timestamp:'2026-10-29T05:00:00Z',ts:new Date('2026-10-29T05:00:00Z'),type:'OUT',reason:'ขายหน้าร้าน',qty:-5,unitPrice:200,costPrice:100,productCode:'P1',reversal:true,billCountDelta:-1}];dashBuildAggregates();dashRenderDrawers();});assert.equal(await p.evaluate(()=>dashPeriod().cur.salesValue),0);assert.equal(await p.evaluate(()=>dashPeriod().cur.salesBills),0);assert.match(await p.locator('#dashDrawerRoot').innerText(),/รายการย้อนผล/);assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Bill UX discards a server preview if a stock notification arrives during validation',async()=>{

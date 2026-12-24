@@ -584,7 +584,9 @@ function syyCreateListGrid(body,key){
     function paint(){
       revision=cfg;
       const more=cfg.pager?.hasMore(),loading=cfg.pager?.busy();
-      const scopes=[['page','เฉพาะหน้าปัจจุบัน',cfg.page],['filtered','ทั้งหมดตามตัวกรอง',cfg.filtered],['all',cfg.scope||'ทั้งหมด',cfg.all]];
+      const scopes=[['filtered','ทั้งหมดตามตัวกรอง',cfg.filtered],['all',cfg.scope||'ทั้งหมด',cfg.all]];
+      if(cfg.scrollList){if(selected==='page')selected='filtered';}
+      else scopes.unshift(['page','เฉพาะหน้าปัจจุบัน',cfg.page]);
       if(cfg.selected)scopes.push(['selected','เฉพาะที่เลือก',cfg.selected()]);
       panel.replaceChildren();
       scopes.forEach(([id,label,rows])=>{
