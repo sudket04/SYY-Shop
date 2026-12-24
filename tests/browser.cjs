@@ -289,7 +289,10 @@ async function main(){
     await click('slice:0');await click('clear-day');await click('tab:0');
     await click('ranking');await click('product:0');await click('back');await click('back');
     await click('period:0');assert.equal(await p.locator('#ex-plot [data-dot]').count(),12);
-    await click('sales');await p.locator('#ex-search').fill('SI-new');
+    await click('sales');
+    assert.match(await p.locator('#ex-table').innerText(),/รายการย้อนผล/);
+    assert.match(await p.locator('#ex-table').innerText(),/ยกเลิกแล้ว/);
+    await p.locator('#ex-search').fill('SI-new');
     await p.locator('#ex-table button',{hasText:'SI-new'}).click({timeout:3000});
     assert.match(await p.locator('#ex-main').innerText(),/฿150/);
     await click('back');await click('tab:2');await click('incoming:0');
@@ -302,6 +305,8 @@ async function main(){
     }
     assert.equal(await p.evaluate(()=>apiCalls.length),0);
     await click('tab:3');await p.waitForFunction(()=>document.querySelector('#ex-main').innerText.includes('฿120'));
+    assert.ok(!(await p.locator('#ex-table th').allTextContents()).includes('สถานะ'));
+    assert.match(await p.locator('#ex-table').innerText(),/รับบางส่วน/);
     await click('order:0');assert.match(await p.locator('#ex-main').innerText(),/฿180/);
     await click('tab:0');await p.evaluate(()=>{DASH.movements[2].hasCostPrice=false;dashBuildAggregates();dashRenderAll()});
     assert.equal(await p.locator('#syy-exec .big').nth(1).innerText(),'—');
@@ -309,7 +314,59 @@ async function main(){
     const viewer=await pageFor('index.html','viewer');
     assert.equal(await viewer.locator('#ex-top nav button').count(),3);
     assert.equal(await viewer.locator('#syy-exec [data-do^="po:"]').count(),0);
+    await viewer.locator('#syy-exec [data-do="tab:2"]').click();
+    assert.doesNotMatch((await viewer.locator('#ex-table th').allTextContents()).join(' '),/รอรับ|สั่งเพิ่ม|สถานะ/);
     assert.deepEqual(viewer.errors,[]);await viewer.close();
+  });
+  await check('Dashboard executive tables keep rank, Thai bill aliases and numeric alignment across screen sizes',async()=>{
+    const p=await pageFor('index.html','admin');
+    await p.evaluate(()=>{
+      const ts=new Date(),timestamp=ts.toISOString();
+      DASH.products=Array.from({length:12},(_,i)=>({...fixtureProduct,productCode:'SKU'+i,id:'SKU'+i,
+        productName:'ชุดผ้าเบรกหน้า รุ่นรถกระบะขับเคลื่อนสี่ล้อ '+i,partNumber:'ABCD-1234567890-'+i,minStock:50}));
+      DASH.movements=DASH.products.map(({productCode},i)=>({
+        type:'OUT',productCode,docNo:'D'+i,billNo:'SI-20261028-'+String(i+1).padStart(4,'0'),user:'พนักงานขาย',
+        ts,timestamp,reason:'ขายหน้าร้าน',qty:i+1,unitPrice:1000000/(i+1)**2,costPrice:20
+      }));
+      DASH.pendingOrders=[];apiCalls=[];dashBuildAggregates();dashRenderAll();
+    });
+    const click=k=>p.locator('#syy-exec [data-do="'+k+'"]').first().click({timeout:4000});
+    const ranks=()=>p.locator('#ex-table [data-rank]').allTextContents();
+    const fit=async width=>{
+      await p.setViewportSize({width,height:960});
+      const issues=await p.evaluate(()=>[...document.querySelectorAll('#syy-exec, #syy-exec .list, #syy-exec .rank, #syy-exec td, #syy-exec .ranked')]
+        .filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>[el.className,el.dataset.label,el.scrollWidth,el.clientWidth]));
+      assert.deepEqual(issues,[],String(width)+'px: '+JSON.stringify(issues));
+    };
+    const header=()=>p.locator('#ex-table th').allTextContents();
+    assert.deepEqual(await p.locator('#syy-exec .rank [data-rank]').allTextContents(),['1','2','3','4','5']);
+    assert.equal(new Set(await p.locator('#syy-exec .rank [data-rank]').evaluateAll(a=>a.slice(0,3).map(x=>getComputedStyle(x).backgroundColor))).size,3);
+    for(const w of [1920,1080,820,390,320])await fit(w);
+    await click('ranking');
+    assert.deepEqual(await ranks(),['1','2','3','4','5','6','7','8']);
+    await click('page:1');assert.deepEqual(await ranks(),['9','10','11','12']);
+    await p.locator('#ex-search').fill('SKU9');assert.deepEqual(await ranks(),['10']);
+    await p.locator('#ex-search').fill('');
+    await p.locator('#syy-exec [data-field="rank"]').selectOption('2');
+    assert.match(await p.locator('#ex-table tbody tr').first().innerText(),/SKU11/);
+    for(const w of [320,390,768,1024,1080,1440,1920])await fit(w);
+    await click('sort:v');assert.equal((await ranks())[0],'12');
+    await click('tab:1');
+    assert.ok(!(await header()).includes('สถานะ'));
+    for(const w of [1440,1080,820,390,320])await fit(w);
+    for(const q of ['SI-20261028-0001','SI-25691028-0001']){
+      await p.locator('#ex-search').fill(q);assert.equal(await p.locator('#ex-table tbody tr').count(),1);
+      assert.match(await p.locator('#ex-table tbody').innerText(),/SI-25691028-0001/);
+    }
+    await click('bill:0');assert.equal(await p.locator('#ex-main h2').first().innerText(),'SI-25691028-0001');
+    assert.equal(await p.evaluate(()=>DASH.movements[0].billNo),'SI-20261028-0001');
+    assert.deepEqual(await p.evaluate(()=>['SI-25691028-0001','SI-20260230-0001','SI-old','SI-20240229-10000'].map(billNo=>dashBillLabel({billNo}))),
+      ['SI-25691028-0001','SI-20260230-0001','SI-old','SI-25670229-10000']);
+    await click('tab:2');assert.ok(!(await header()).some(t=>['สถานะ','ดูข้อมูล'].includes(t)));
+    for(const w of [320,390,1024,1080,1440])await fit(w);
+    assert.equal(await p.locator('#ex-table td.end').first().evaluate(x=>getComputedStyle(x).textAlign),'right');
+    assert.equal(await p.evaluate(()=>apiCalls.length),0);
+    assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Loading resilience: Dashboard exposes authenticated stock rows while historical analytics are pending',async()=>{
     const p=await pageFor('index.html');await p.evaluate(()=>{
@@ -2251,8 +2308,8 @@ async function main(){
       DASH.movements=[line];fixtureMovementDetails[line.docNo]={docNo:line.docNo,billNo:line.billNo,complete:true,movements:[line,{...line,id:'SI-private-uuid-2',productCode:'P2',productName:'Server-only line <unsafe>',qty:1,unitPrice:0}]};
       const original=respond;respond=(fn,args)=>fn==='getStockMovementDetail'?{__syyCache:1,version:'bill-test',expiresAt:Date.now()+120000,data:original(fn,args)}:original(fn,args);
       dashBuildAggregates();dashOpenDoc('sales');
-    });const link=p.locator('[data-sales-doc="SI-private-uuid"]');assert.equal(await link.innerText(),'SI-20261019-0001');assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getStockMovementDetail').length),0);
-    await link.click();await p.waitForFunction(()=>document.getElementById('dashBillBody').textContent.includes('Server-only line'));assert.match(await p.locator('#dashBillBody').innerText(),/250\.00/);assert.equal(await p.locator('#dashBillBody unsafe').count(),0);assert.match(await p.locator('#dashBillBody').innerText(),/SI-private-uuid/);
+    });const link=p.locator('[data-sales-doc="SI-private-uuid"]');assert.equal(await link.innerText(),'SI-25691019-0001');assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getStockMovementDetail').length),0);
+    await link.click();await p.waitForFunction(()=>document.getElementById('dashBillBody').textContent.includes('Server-only line'));assert.match(await p.locator('#dashBillBody').innerText(),/250\.00/);assert.equal(await p.locator('#dashBillBody unsafe').count(),0);assert.match(await p.locator('#dashBillBody').innerText(),/SI-private-uuid/);assert.match(await p.locator('#dashBillBody').innerText(),/SI-25691019-0001/);
     assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getStockMovementDetail')[0].args[0]),'SI-private-uuid');assert.equal(await p.locator('#dashBillBody input, #dashBillBody select').count(),0);
     await p.keyboard.press('Escape');assert.equal(await p.locator('#dashBillModal.active').count(),0);assert.equal(await p.evaluate(()=>DASH.docType),'sales');assert.equal(await link.evaluate(x=>document.activeElement===x),true);
     await link.click();await p.waitForFunction(()=>document.getElementById('dashBillBody').textContent.includes('Server-only line'));assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getStockMovementDetail').length),1);
@@ -2267,7 +2324,7 @@ async function main(){
   });
   await check('Viewer keeps sales summaries without expanding staff-only movement detail permissions',async()=>{
     const p=await pageFor('index.html','viewer');await p.evaluate(()=>{const ts=new Date();DASH.year=ts.getFullYear();DASH.month=ts.getMonth();DASH.movements=[{id:'SI1-1',docNo:'SI1',billNo:'SI-20261019-0003',type:'OUT',reason:'ขายหน้าร้าน',qty:1,unitPrice:125,productCode:'P1',timestamp:ts.toISOString(),ts}];dashBuildAggregates();dashOpenDoc('sales');dashOpenBill('SI1');});
-    assert.match(await p.locator('#dashDrawerRoot').innerText(),/SI-20261019-0003/);assert.equal(await p.locator('[data-sales-doc]').count(),0);assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getStockMovementDetail').length),0);assert.equal(await p.locator('#dashBillModal.active').count(),0);assert.deepEqual(p.errors,[]);await p.close();
+    assert.match(await p.locator('#dashDrawerRoot').innerText(),/SI-25691019-0003/);assert.equal(await p.locator('[data-sales-doc]').count(),0);assert.equal(await p.evaluate(()=>apiCalls.filter(x=>x.fn==='getStockMovementDetail').length),0);assert.equal(await p.locator('#dashBillModal.active').count(),0);assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Stock history searches human bill alias while detail still uses immutable Doc_No and legacy fallback',async()=>{
     const p=await pageFor('StockIssue.html');await p.evaluate(()=>{fixtureMovements=[{id:'SI-legacy-1',docNo:'SI-legacy',billNo:'SI-20261019-0004',type:'OUT',productCode:'P1',productName:'Saved part',qty:1,unitPrice:0,hasUnitPrice:true,timestamp:new Date().toISOString()}];switchTab('history');});await p.waitForFunction(()=>document.querySelector('#mvBody .movement-link'));

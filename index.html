@@ -1777,7 +1777,7 @@
     var summary=sales?[{label:'จำนวนบิลสุทธิ',value:period.cur.salesBills.toLocaleString()+' บิล'},{label:'ยอดขายสุทธิในช่วง',value:money(period.cur.salesValue)},{label:'เฉลี่ยต่อบิลสุทธิ',value:money(period.cur.salesBills?period.cur.salesValue/period.cur.salesBills:0)}]:recv?[{label:'จำนวนใบรับ',value:docs.length.toLocaleString()+' ใบ'},{label:'รับเข้ารวม',value:period.cur.recvQty.toLocaleString()+' ชิ้น'},{label:'มูลค่ารับเข้า',value:money(period.cur.recvValue)}]:[{label:'ตัดออกรวม',value:period.cur.issueQty.toLocaleString()+' ชิ้น'},{label:'มูลค่าทุนสุทธิ',value:money(period.cur.issueValue)},{label:'รายการธุรกรรม',value:docs.length.toLocaleString()}];
     return {icon:sales?'฿':recv?'↓':'↑',iconBg:'var(--primary-soft)',iconColor:'var(--primary)',title:sales?'รายการบิลขาย (Sales Invoices)':recv?'รายการรับเข้าสต๊อก (Goods Receipts)':'รายการตัดสต๊อก (Stock Issues)',subtitle:period.periodLabel+' · เวลาไทย · '+(DASH.docSort==='amount'?'เรียงตามยอดมากไปน้อย':'เรียงรายการล่าสุดก่อน'),summary:summary,
       docs:docs,heads:[['เลขที่บิล','left'],['วันที่–เวลา','left'],['ผู้ทำรายการ','left'],['มูลค่าในช่วง','right'],['สถานะ','left'],['จัดการ','left']],
-      rows:docs.map(function(doc){var known=sales?doc.knownSell:doc.knownCost,action=['admin','staff'].includes(USER_ROLE)&&doc.docNo?'<button type="button" class="btn btn-ghost" data-sales-doc-action="'+esc(doc.docNo)+'" aria-label="ดูรายละเอียดบิล '+esc(syyBillLabel(doc))+'">ดูรายละเอียด</button>':'—';
+      rows:docs.map(function(doc){var known=sales?doc.knownSell:doc.knownCost,action=['admin','staff'].includes(USER_ROLE)&&doc.docNo?'<button type="button" class="btn btn-ghost" data-sales-doc-action="'+esc(doc.docNo)+'" aria-label="ดูรายละเอียดบิล '+esc(dashBillLabel(doc))+'">ดูรายละเอียด</button>':'—';
         return [{t:dashBillLink(doc),s:mono},{t:syyBillDateHtml(doc),s:mono},{t:esc(doc.user||'ไม่ระบุ'),s:left},{t:known?money(amount(doc)):'—',s:right},{t:syyBillStatusHtml(doc)+(!doc.consistent?'<small>ข้อมูลไม่สอดคล้อง</small>':''),s:left},{t:action,s:left}];}),
       footNote:'แสดง '+docs.length+' ธุรกรรมในช่วงที่เลือก รวมรายการย้อนผลตามวันที่ทำจริง · มูลค่าบิลเต็มและบิลที่เกี่ยวข้องเปิดดูในรายละเอียด'};
   }
@@ -1785,8 +1785,18 @@
   function dashChangeDocPage(delta){var count=dashBuildDocList().rows.length;DASH.docPage=Math.max(1,Math.min(Math.ceil(count/50)||1,(DASH.docPage||1)+delta));dashRenderDrawers();}
 
   var dashBillDoc='',dashBillPending=Object.create(null),dashBillFocus=null;
+  // Dashboard display only. Keep the stored bill number and document key for lookups.
+  function dashBillLabel(row){
+    var label=syyBillLabel(row);
+    if(row.type==='IN')return label;
+    var match=/^SI-((?:19|20|21)\d{2})(\d{2})(\d{2})-(\d{4,})$/.exec(label);
+    if(!match)return label;
+    var day=match[1]+'-'+match[2]+'-'+match[3],date=new Date(day+'T00:00:00Z');
+    if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==day)return label;
+    return 'SI-'+(Number(match[1])+543)+match[2]+match[3]+'-'+match[4];
+  }
   function dashBillLink(d){
-    var label=esc(syyBillLabel(d));
+    var label=esc(dashBillLabel(d));
     var link=['admin','staff'].indexOf(USER_ROLE)>=0&&d.docNo?'<button type="button" class="sales-bill-link" data-sales-doc="'+esc(d.docNo)+'" aria-label="ดูรายละเอียดบิล '+label+'">'+label+'</button>':label;return link+syyBillLegacyHtml(d);
   }
   document.getElementById('dashDrawerRoot').addEventListener('click',function(e){var button=e.target.closest('[data-sales-doc],[data-sales-doc-action]');if(button)dashOpenBill(button.dataset.salesDoc||button.dataset.salesDocAction);});
@@ -1801,7 +1811,9 @@
     callApi('getStockMovementDetail',[docNo],function(data){
       delete dashBillPending[docNo];if(dashBillDoc!==docNo)return;
       if(!data||data.docNo!==docNo||!Array.isArray(data.movements)||!data.movements.length){failed('ไม่พบรายการบิลนี้');return;}
-      document.getElementById('dashBillBody').innerHTML=syyMovementDetailHtml(data);
+      const first=data.movements[0],billNo=data.billNo||first.billNo;
+      const display=billNo?{...data,billNo:dashBillLabel({billNo,type:first.type})}:data;
+      document.getElementById('dashBillBody').innerHTML=syyMovementDetailHtml(display);
     },function(err){delete dashBillPending[docNo];failed(syyErrorMessage(err));});
   }
   function dashOpenDoc(type){ DASH.docType=type;DASH.docPage=1; dashRenderDrawers(); }
@@ -1907,7 +1919,7 @@
                   '<th style="text-align:right;padding:7px 10px;font-weight:500;font-size:11px;color:var(--faint);border-bottom:1px solid var(--line)">คงเหลือ</th></tr></thead><tbody id="dashMovesGrid">'+
                   (d.moves.length? d.moves.map(function(mv){ var isIn=mv.type==='IN'; return '<tr style="border-bottom:1px solid var(--line-soft)">'+
                     '<td class="dash-mono" style="padding:7px 10px;font-size:11.5px;color:var(--muted);white-space:nowrap">'+syyBillDateHtml(mv)+'</td>'+
-                    '<td class="dash-mono" style="padding:7px 10px;font-size:11.5px;color:var(--primary);white-space:nowrap">'+esc(mv.billNo||mv.docNo)+'</td>'+
+                    '<td class="dash-mono" style="padding:7px 10px;font-size:11.5px;color:var(--primary);white-space:nowrap">'+esc(dashBillLabel(mv))+'</td>'+
                     '<td style="padding:7px 10px;text-align:center;white-space:nowrap"><span style="'+dashTagStyle(isIn?'ok':'warn',true)+'">'+(isIn?'เข้า':'ออก')+'</span></td>'+
                     '<td class="dash-mono" style="padding:7px 10px;text-align:right;font-weight:600;'+(isIn?'color:var(--ok)':'color:#b91c1c')+'">'+(isIn?'+':'−')+mv.qty+'</td>'+
                     '<td class="dash-mono" style="padding:7px 10px;text-align:right;color:var(--muted)">'+mv.stockAfter+'</td></tr>'; }).join('')
@@ -1923,7 +1935,7 @@
     }
     document.getElementById('dashDrawerRoot').innerHTML=html;
     const docsBody=document.getElementById('dashDocsGrid'),movesBody=document.getElementById('dashMovesGrid');
-    const billFields=[{col:'billNo',label:'เลขบิล',value:syyBillLabel},
+    const billFields=[{col:'billNo',label:'เลขบิล',value:dashBillLabel},
       {col:'timestamp',label:'วันที่–เวลา',value:syyGridBillDate}];
     const open=['admin','staff'].includes(USER_ROLE)?r=>dashOpenBill(r.docNo):null;
     if(docsBody){
