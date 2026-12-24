@@ -342,6 +342,7 @@ async function main(){
     assert.deepEqual(await p.locator('#syy-exec .rank [data-rank]').allTextContents(),['1','2','3','4','5']);
     assert.equal(new Set(await p.locator('#syy-exec .rank [data-rank]').evaluateAll(a=>a.slice(0,3).map(x=>getComputedStyle(x).backgroundColor))).size,3);
     for(const w of [1920,1080,820,390,320])await fit(w);
+    assert.ok(await p.locator('#syy-exec .ring button').evaluate(el=>el.querySelector('.ic').getBoundingClientRect().height<el.clientHeight/2));
     await click('ranking');
     assert.deepEqual(await ranks(),Array.from({length:12},(_,i)=>String(i+1)));
     assert.equal(await p.locator('#ex-table .pager,#syy-exec [data-do^="page:"]').count(),0);
@@ -357,6 +358,8 @@ async function main(){
     for(const q of ['SI-20261028-0001','SI-25691028-0001']){
       await p.locator('#ex-search').fill(q);assert.equal(await p.locator('#ex-table tbody tr').count(),1);
       assert.match(await p.locator('#ex-table tbody').innerText(),/SI-25691028-0001/);
+      assert.deepEqual(await p.locator('#ex-sales-values b').allTextContents(),['฿1,000,000','฿20','฿999,980','100.0%']);
+      assert.match(await p.locator('#ex-sales-count').innerText(),/^1 บิลสุทธิ/);
     }
     await click('bill:0');assert.equal(await p.locator('#ex-main h2').first().innerText(),'SI-25691028-0001');
     assert.equal(await p.evaluate(()=>DASH.movements[0].billNo),'SI-20261028-0001');
@@ -364,6 +367,8 @@ async function main(){
       ['SI-25691028-0001','SI-20260230-0001','SI-old','SI-25670229-10000']);
     await click('tab:2');assert.ok(!(await header()).some(t=>['สถานะ','ดูข้อมูล'].includes(t)));
     for(const w of [320,390,1024,1080,1440])await fit(w);
+    assert.equal(await p.locator('#ex-sort').isVisible(),false);
+    assert.equal(await p.locator('.syy-select:has(#ex-sort)').count(),0);
     assert.equal(await p.locator('#ex-table td.end').first().evaluate(x=>getComputedStyle(x).textAlign),'right');
     assert.equal(await p.evaluate(()=>apiCalls.length),0);
     assert.deepEqual(p.errors,[]);await p.close();
@@ -373,7 +378,7 @@ async function main(){
     await p.evaluate(()=>{
       DASH.products=Array.from({length:10000},(_,i)=>({...fixtureProduct,id:'K'+i,productCode:'K'+i,
         productName:'ผ้าเบรกหน้า '+(i%7?'รถยนต์':'รุ่นพิเศษ '.repeat(15))+i,currentStock:i,
-        brandName:i%2?'หนึ่ง':'สอง',partType:i%3?'แท้':'เทียบ',categoryName:'เบรก'}));
+        brandName:i%2?'หนึ่ง':'สอง',partType:i%3?'แท้':'เทียบ',categoryName:'เบรก & <อุปกรณ์>'}));
       DASH.movements=[];DASH.pendingOrders=[];apiCalls=[];dashBuildAggregates();dashRenderAll();
     });
     const click=key=>p.locator('#syy-exec [data-do="'+key+'"]').first().click({timeout:5000});
@@ -397,16 +402,54 @@ async function main(){
     await click('product:9999');await click('back');
     assert.ok(Math.abs(await scroll.evaluate(el=>el.scrollTop)-top)<4);
     await click('up');await p.waitForFunction(()=>document.querySelector('#ex-table tbody tr')?.textContent.includes('K0 '));
+    assert.equal(await p.locator('#ex-facets').isVisible(),false);
+    await click('filters');
+    assert.equal(await p.locator('#ex-facets [data-field="cat"] option').last().textContent(),'เบรก & <อุปกรณ์>');
     await p.locator('[data-field="brand"]').selectOption({label:'หนึ่ง'});
     await p.locator('[data-field="part"]').selectOption({label:'เทียบ'});
-    await click('range');
     await p.locator('[data-range="low"]').fill('9900');await p.locator('[data-range="high"]').fill('9910');
     assert.equal(await body.locator('tr').count(),2);assert.match(await body.innerText(),/K9903/);assert.match(await body.innerText(),/K9909/);
+    assert.equal(await p.locator('#ex-results').innerText(),'ดูผลลัพธ์ 2 รายการ');
+    await click('results');
+    assert.equal(await p.locator('#ex-active button').count(),3);
+    await click('remove:part');assert.equal(await body.locator('tr').count(),5);
+    await click('filters');
     await p.locator('#ex-search').fill('K9909');assert.equal(await body.locator('tr').count(),1);
     await p.locator('[data-range="high"]').fill('80');assert.match(await body.innerText(),/ตรวจสอบช่วง/);
     await click('reset');assert.equal(await scroll.locator('table').getAttribute('aria-rowcount'),'10001');
     await p.setViewportSize({width:390,height:810});
+    assert.equal(await p.locator('#ex-sort').isVisible(),true);
+    await p.locator('#ex-sort').selectOption('qty:-1');
+    assert.match(await body.locator('tr').first().innerText(),/K9999/);
+    await click('reset');
     await jump(.4);await jump(1);assert.match(await body.innerText(),/K9999/);await jump(0);
+    assert.equal(await p.evaluate(()=>apiCalls.length),0);assert.deepEqual(p.errors,[]);await p.close();
+  });
+  await check('Dashboard sales metrics follow local ranges, incomplete input, reset and mobile sorting',async()=>{
+    const p=await pageFor('index.html','staff');
+    await p.setViewportSize({width:390,height:844});
+    await p.evaluate(()=>{
+      const ts=new Date(),timestamp=ts.toISOString();
+      DASH.products=[fixtureProduct];DASH.pendingOrders=[];
+      DASH.movements=[2.31,3.6,6.78].map((unitPrice,i)=>({type:'OUT',productCode:'P1',docNo:'D'+i,billNo:'SI-test-'+i,
+        ts,timestamp,reason:'ขายหน้าร้าน',qty:1,unitPrice,costPrice:1}));
+      apiCalls=[];dashBuildAggregates();dashRenderAll();
+    });
+    const click=key=>p.locator('#syy-exec [data-do="'+key+'"]').first().click({timeout:4000});
+    const facts=()=>p.locator('#ex-sales-values b').allTextContents();
+    await click('tab:1');
+    assert.match(await p.locator('#ex-sales-count').innerText(),/3 บิลสุทธิ · เฉลี่ย ฿4.23/);
+    await click('filters');
+    await p.locator('#ex-range [data-range="low"]').fill('3');
+    await p.locator('#ex-range [data-range="high"]').fill('4');
+    assert.deepEqual(await facts(),['฿3.60','฿1','฿2.60','72.2%']);
+    await p.locator('#ex-range [data-range="high"]').fill('1');
+    assert.deepEqual(await facts(),['—','—','—','—']);
+    await click('remove:range');
+    await p.locator('#ex-sort').selectOption('value:1');
+    assert.equal((await facts())[0],'฿12.69');
+    await click('reset');
+    assert.equal(await p.locator('#ex-facets').isVisible(),false);
     assert.equal(await p.evaluate(()=>apiCalls.length),0);assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Dashboard virtual window requests only one more PO cursor on reaching the end and keeps the current search',async()=>{
