@@ -61,10 +61,10 @@ var XLF = (function () {
     return result;
   }
 
-  function uniqueValues(rows,col,numeric){
-    var seen={},out=[];
+  function uniqueValues(rows,col,numeric,read){
+    var seen=Object.create(null),out=[];
     (rows||[]).forEach(function(row){
-      var v=keyOf(row[col]);
+      var v=keyOf(read?read(row,col):row[col]);
       if(!seen[v]){seen[v]=true;out.push(v);}
     });
     out.sort(function(a,b){ return numeric?(parseFloat(a)-parseFloat(b)):String(a).localeCompare(String(b),'th'); });
@@ -94,22 +94,29 @@ var XLF = (function () {
     openPop=null;
   }
 
-  document.addEventListener('keydown',function(event){if(event.key==='Escape')closePopover();});
+  document.addEventListener('keydown',function(event){
+    if(event.key!=='Escape'||!openPop)return;
+    if(openPop.classList.contains('xlf-report')){
+      event.preventDefault();event.stopPropagation();
+      openPop.anchor?.focus({preventScroll:true});
+    }
+    closePopover();
+  },true);
   function positionPopover(pop,anchorBtn){
     var r=anchorBtn.getBoundingClientRect(),pw=pop.offsetWidth||250,ph=pop.offsetHeight||300;
     var left=r.left+window.scrollX,top=r.bottom+window.scrollY+4;
     if(left+pw>window.scrollX+document.documentElement.clientWidth-8)left=window.scrollX+document.documentElement.clientWidth-pw-8;
     if(r.bottom+ph>document.documentElement.clientHeight-8&&r.top>ph)top=r.top+window.scrollY-ph-4;
     pop.style.left=Math.max(8,left)+'px';pop.style.top=top+'px';
-    setTimeout(function(){if(openPop!==pop)return;outsideHandler=function(e){if(!pop.contains(e.target)&&!anchorBtn.contains(e.target))closePopover();};document.addEventListener('click',outsideHandler);},0);
+    setTimeout(function(){if(openPop!==pop)return;outsideHandler=function(e){if(!e.composedPath().includes(pop)&&!anchorBtn.contains(e.target))closePopover();};document.addEventListener('click',outsideHandler);},0);
   }
 
-  function openFilterPopover(anchorBtn,key,col,rows,onChange){
+  function openFilterPopover(anchorBtn,key,col,rows,onChange,view){
     var wasOpen = openPop && openPop.dataset.col===col && openPop.dataset.key===key;
     closePopover();
     if(wasOpen) return;
 
-    var st=ensure(key);
+    var st=view||ensure(key);
     var type=st.colType[col]||'text';
     var numeric = type==='number';
 
@@ -119,13 +126,13 @@ var XLF = (function () {
         if(other===col) continue;
         var allowed=st.filters[other];
         if(!allowed || !allowed.size) continue;
-        if(!allowed.has(keyOf(row[other]))) return false;
+        if(!allowed.has(keyOf(view?view.value(row,other):row[other]))) return false;
       }
       return true;
     });
 
     if(rows && Array.isArray(rows.values)){numeric=!!rows.numeric;st.colType[col]=numeric?'number':'text';}
-    var allValues=rows&&Array.isArray(rows.values)?rows.values.slice().sort(function(a,b){return numeric?(parseFloat(a)-parseFloat(b)):String(a).localeCompare(String(b),'th');}):uniqueValues(contextRows,col,numeric);
+    var allValues=rows&&Array.isArray(rows.values)?rows.values.slice().sort(function(a,b){return numeric?(parseFloat(a)-parseFloat(b)):String(a).localeCompare(String(b),'th');}):uniqueValues(contextRows,col,numeric,view&&view.value);
     var currentAllowed=st.filters[col];
     var checkedSet=currentAllowed?new Set(currentAllowed):new Set(allValues);
 
@@ -146,6 +153,13 @@ var XLF = (function () {
     document.body.appendChild(pop);
     openPop=pop;
 
+    if(view){
+      pop.classList.add('xlf-report');
+      pop.anchor=anchorBtn;
+      pop.setAttribute('aria-label',anchorBtn.getAttribute('aria-label'));
+      pop.style.maxHeight='min(440px,calc(100dvh - 16px))';
+      pop.style.overflowY='auto';
+    }
     var listEl=pop.querySelector('.xlf-list');
     var searchEl=pop.querySelector('.xlf-search');
 
@@ -170,7 +184,9 @@ var XLF = (function () {
     }
     function syncCheckAll(){
       var vis=visibleValues();
-      pop.querySelector('.xlf-check-all').checked = vis.length>0 && vis.every(function(v){return checkedSet.has(v);});
+      var all=pop.querySelector('.xlf-check-all');
+      all.checked=vis.length>0&&vis.every(function(v){return checkedSet.has(v);});
+      all.indeterminate=!all.checked&&vis.some(function(v){return checkedSet.has(v);});
     }
     renderList();
 
@@ -181,7 +197,7 @@ var XLF = (function () {
       else vis.forEach(function(v){checkedSet.delete(v);});
       renderList();
     });
-    pop.querySelectorAll('.xlf-sort-btn').forEach(function(btn){
+    pop.querySelectorAll('.xlf-sort-btn[data-dir]').forEach(function(btn){
       btn.addEventListener('click',function(){
         st.sortCol=col; st.sortAsc=btn.dataset.dir==='asc';
         closePopover(); onChange();
@@ -192,16 +208,17 @@ var XLF = (function () {
       searchEl.value='';
       renderList();
       delete st.filters[col];
-      onChange();
+      closePopover(); onChange();
     });
     pop.querySelector('.xlf-btn-ok').addEventListener('click',function(){
       // นับจาก "ค่าที่มองเห็นและติ๊กอยู่" + "ค่าที่เคยกรองไว้แต่ตอนนี้มองไม่เห็น" เท่านั้น
       var scope=visibleValues();
       var checkedInScope=scope.filter(function(v){return checkedSet.has(v);});
-      var keptOutside=currentAllowed?Array.from(currentAllowed).filter(function(v){return scope.indexOf(v)===-1;}):[];
+      var scopeSet=currentAllowed?new Set(scope):null;
+      var keptOutside=currentAllowed?Array.from(currentAllowed).filter(function(v){return v!=='\u0000__NONE__'&&!scopeSet.has(v);}):[];
       var finalSet=new Set(keptOutside.concat(checkedInScope));
 
-      if(finalSet.size===allValues.length) delete st.filters[col];
+      if(finalSet.size===allValues.length && allValues.every(function(v){return finalSet.has(v);})) delete st.filters[col];
       else if(finalSet.size===0) st.filters[col]=new Set(['\u0000__NONE__']);
       else st.filters[col]=finalSet;
 
@@ -210,6 +227,10 @@ var XLF = (function () {
 
     // ตำแหน่ง: ใต้ปุ่ม เลื่อนเข้าจอถ้าล้นขวา/ล่าง
     positionPopover(pop,anchorBtn);
+    if(view){
+      pop.style.top=Math.max(8,Math.min(parseFloat(pop.style.top)-window.scrollY,window.innerHeight-pop.offsetHeight-8))+window.scrollY+'px';
+      if(window.innerWidth>=800)searchEl.focus({preventScroll:true});
+    }
   }
 
   function th(label,key,col,opt){
@@ -221,10 +242,49 @@ var XLF = (function () {
     var style = opt.width ? ' style="width:'+opt.width+'"' : '';
     return '<th class="'+cls+'"'+style+'>'+
              '<span class="xlf-th-label">'+escH(label)+mark+'</span>'+
-             '<button type="button" class="xlf-th-btn'+(active?' active':'')+'" '+
-                     'data-xlf-key="'+escH(key)+'" data-xlf-col="'+escH(col)+'" '+
-                     'aria-label="กรอง/เรียง '+escH(label)+'" title="กรอง / เรียง">▾</button>'+
-           '</th>';
+             filterButton(key,col,label,active)+'</th>';
+  }
+
+  function filterButton(key,col,label,active){
+    return '<button type="button" class="xlf-th-btn'+(active?' active':'')+'" '+
+      'data-label="'+escH(label)+'" data-xlf-key="'+escH(key)+'" data-xlf-col="'+escH(col)+'" '+
+      'aria-label="กรอง/เรียง '+escH(label)+'" title="กรอง / เรียง">'+(active?'●':'▾')+'</button>';
+  }
+
+  // Transient reports share the product popover, but never persist bill or customer values.
+  var viewId=0;
+  function createView(){
+    var key='report-'+(++viewId);
+    var view={filters:{},colType:{},sortCol:null,sortAsc:true};
+    var source=[],fields={};
+    function value(row,col){return fields[col].value?fields[col].value(row):row[col];}
+    view.value=value;
+    view.apply=function(rows,defs){
+      source=rows;
+      var types={};
+      fields={};
+      defs.forEach(function(d){if(d.col){types[d.col]=d.type||'text';fields[d.col]=d;}});
+      view.colType=types;
+      Object.keys(view.filters).forEach(function(c){if(!types[c])delete view.filters[c];});
+      var cols=Object.keys(view.filters);
+      var result=cols.length?rows.filter(function(row){
+        return cols.every(function(c){return view.filters[c].has(keyOf(value(row,c)));});
+      }):rows;
+      var sort=view.sortCol;
+      if(sort&&types[sort]){
+        var def=fields[sort],read=def.order||function(r){return value(r,sort);};
+        result=result.slice().sort(function(a,b){return compareVals(read(a),read(b),def.order?'number':types[sort],view.sortAsc);});
+      }
+      return result;
+    };
+    view.button=function(col,label){return filterButton(key,col,label,!!view.filters[col]);};
+    view.open=function(anchor,update){
+      if(anchor.dataset.xlfKey!==key)return;
+      var col=anchor.dataset.xlfCol;
+      if(!fields[col])return;
+      openFilterPopover(anchor,key,col,source,update,view);
+    };
+    return view;
   }
 
   function bindHeaderClicks(tableSelector,getRowsFn,onChange){
@@ -249,7 +309,7 @@ var XLF = (function () {
   }
 
   return {
-    snapshot:function(key){var st=ensure(key),filters={};Object.keys(st.filters).forEach(function(col){filters[col]=Array.from(st.filters[col]||[]);});var value={filters:filters,sortCol:st.sortCol,sortAsc:st.sortAsc};if(typeof syyLocalSet==='function')syyLocalSet('filter',key,value);return value;},apply:apply, th:th, bindHeaderClicks:bindHeaderClicks,
+    createView:createView, snapshot:function(key){var st=ensure(key),filters={};Object.keys(st.filters).forEach(function(col){filters[col]=Array.from(st.filters[col]||[]);});var value={filters:filters,sortCol:st.sortCol,sortAsc:st.sortAsc};if(typeof syyLocalSet==='function')syyLocalSet('filter',key,value);return value;},apply:apply, th:th, bindHeaderClicks:bindHeaderClicks,
     anyActiveFilter:anyActiveFilter, hasActiveFilter:hasActiveFilter,
     activeSummary:activeSummary, clearAll:clearAll, clearCol:clearCol, closePopover:closePopover
   };

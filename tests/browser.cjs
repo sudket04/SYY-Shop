@@ -280,7 +280,7 @@ async function main(){
       apiCalls=[];dashBuildAggregates();dashRenderAll();
     });
     const click=action=>p.locator('#syy-exec [data-do="'+action+'"]').first().click({timeout:3500});
-    assert.deepEqual(await p.locator('#syy-exec .big').allTextContents(),['฿240','฿90','37.5%','฿9,990']);
+    assert.deepEqual(await p.locator('#syy-exec .big').allTextContents(),['฿\u00a0240','฿\u00a090','37.5%','฿\u00a09,990']);
     assert.equal(await p.locator('#syy-exec img').count(),0);
     await p.locator('#syy-exec [data-field="period"]').selectOption('7');
     await p.locator('#ex-start').fill(await p.evaluate(()=>businessDate()));
@@ -294,7 +294,7 @@ async function main(){
     assert.match(await p.locator('#ex-table').innerText(),/ยกเลิกแล้ว/);
     await p.locator('#ex-search').fill('SI-new');
     await p.locator('#ex-table button',{hasText:'SI-new'}).click({timeout:3000});
-    assert.match(await p.locator('#ex-main').innerText(),/฿150/);
+    assert.match(await p.locator('#ex-main').innerText(),/฿\u00a0150/);
     await click('back');await click('tab:2');await click('incoming:0');
     assert.match(await p.locator('#ex-main').innerText(),/เสนอซื้อ 7 ชิ้น/);
     await click('back');await click('tab:0');
@@ -304,10 +304,10 @@ async function main(){
       if(m[0]>m[1]+1||m[2]>m[3]+1)assert.fail(JSON.stringify([m,await p.evaluate(()=>[...document.querySelectorAll('#syy-exec *')].filter(e=>e.getBoundingClientRect().right>innerWidth).map(e=>[e.nodeName,e.className,e.clientWidth]).slice(0,16))]));
     }
     assert.equal(await p.evaluate(()=>apiCalls.length),0);
-    await click('tab:3');await p.waitForFunction(()=>document.querySelector('#ex-main').innerText.includes('฿120'));
+    await click('tab:3');await p.waitForFunction(()=>document.querySelector('#ex-main').innerText.includes('฿\u00a0120'));
     assert.ok(!(await p.locator('#ex-table th').allTextContents()).includes('สถานะ'));
     assert.match(await p.locator('#ex-table').innerText(),/รับบางส่วน/);
-    await click('order:0');assert.match(await p.locator('#ex-main').innerText(),/฿180/);
+    await click('order:0');assert.match(await p.locator('#ex-main').innerText(),/฿\u00a0180/);
     await click('tab:0');await p.evaluate(()=>{DASH.movements[2].hasCostPrice=false;dashBuildAggregates();dashRenderAll()});
     assert.equal(await p.locator('#syy-exec .big').nth(1).innerText(),'—');
     assert.deepEqual(p.errors,[]);await p.close();
@@ -358,7 +358,7 @@ async function main(){
     for(const q of ['SI-20261028-0001','SI-25691028-0001']){
       await p.locator('#ex-search').fill(q);assert.equal(await p.locator('#ex-table tbody tr').count(),1);
       assert.match(await p.locator('#ex-table tbody').innerText(),/SI-25691028-0001/);
-      assert.deepEqual(await p.locator('#ex-sales-values b').allTextContents(),['฿1,000,000','฿20','฿999,980','100.0%']);
+      assert.deepEqual(await p.locator('#ex-sales-values b').allTextContents(),['฿\u00a01,000,000','฿\u00a020','฿\u00a0999,980','100.0%']);
       assert.match(await p.locator('#ex-sales-count').innerText(),/^1 บิลสุทธิ/);
     }
     await click('bill:0');assert.equal(await p.locator('#ex-main h2').first().innerText(),'SI-25691028-0001');
@@ -370,6 +370,74 @@ async function main(){
     assert.equal(await p.locator('#ex-sort').isVisible(),false);
     assert.equal(await p.locator('.syy-select:has(#ex-sort)').count(),0);
     assert.equal(await p.locator('#ex-table td.end').first().evaluate(x=>getComputedStyle(x).textAlign),'right');
+    assert.equal(await p.evaluate(()=>apiCalls.length),0);
+    assert.deepEqual(p.errors,[]);await p.close();
+  });
+  await check('Dashboard XLFilter combines columns before windowing, preserves drilldown and filters document drawers locally',async()=>{
+    const p=await pageFor('index.html','staff');
+    await p.evaluate(()=>{
+      DASH.products=Array.from({length:251},(_,i)=>({...fixtureProduct,productCode:'P'+i,productName:'อะไหล่ & '+i,currentStock:i}));
+      const ts=new Date(),timestamp=ts.toISOString();
+      DASH.pendingOrders=[{poId:'PO-1',vendorId:'V1',vendorName:'ร้าน A & B',orderDate:businessDate(),items:[{productCode:'P1',qty:3,costPrice:10}]}];
+      DASH.movements=[100,250,300].map((unitPrice,i)=>({type:'OUT',productCode:'P1',docNo:'X'+i,billNo:'SI-test-'+i,
+        user:i?'สมชาย':'จันทร์',ts,timestamp,reason:'ขายหน้าร้าน',qty:1,unitPrice,costPrice:40}));
+      dashBuildAggregates();dashRenderAll();apiCalls=[];
+    });
+    const click=key=>p.locator('#syy-exec [data-do="'+key+'"]').first().click({timeout:4000});
+    const pop=p.locator('.xlf-report');
+    const open=async(col,root='#ex-table')=>{
+      await p.locator(root+' [data-xlf-col="'+col+'"]').click({timeout:4000});
+      await pop.waitFor({timeout:3000});
+    };
+    const apply=()=>pop.locator('.xlf-btn-ok').click();
+    await click('tab:2');await open('qty');
+    await pop.locator('.xlf-list button').click();
+    assert.equal(await pop.locator('.xlf-item').count(),251);
+    await pop.locator('.xlf-search').fill('250');await apply();
+    assert.equal(await p.locator('#ex-table tbody tr').count(),1);
+    assert.match(await p.locator('#ex-table tbody').innerText(),/อะไหล่ & 250/);
+    await click('product:250');await click('back');
+    assert.equal(await p.locator('#ex-table tbody tr').count(),1);
+    await open('qty');
+    await pop.locator('.xlf-check-all').check();
+    await pop.locator('.xlf-check-all').uncheck();await apply();
+    assert.equal(await p.locator('#ex-table tbody .empty').count(),1);
+    await open('qty');
+    await pop.locator('.xlf-item').first().locator('input').check();await apply();
+    assert.equal(await p.locator('#ex-table tbody tr').count(),1);
+    assert.doesNotMatch(await p.locator('#ex-active').innerText(),/ไม่เลือกค่า/);
+    await click('remove:xl-qty');
+    assert.equal(await p.locator('#ex-table tbody tr').count(),50);
+    await click('tab:1');await open('value');
+    await pop.locator('.xlf-item').first().locator('input').uncheck();await apply();
+    assert.equal(await p.locator('#ex-sales-values b').first().textContent(),'฿\u00a0550');
+    await open('user');
+    assert.deepEqual(await pop.locator('.xlf-item').allTextContents(),['สมชาย']);
+    await pop.locator('[data-dir="asc"]').click();
+    await open('value');await pop.locator('[data-dir="desc"]').click();
+    assert.match(await p.locator('#ex-table tbody tr').first().innerText(),/฿\u00a0300\.00/);
+    await p.locator('#ex-table [data-do^="bill:"]').first().click();
+    await open('c0','[data-lines]');
+    await p.keyboard.press('Escape');
+    assert.equal(await pop.count(),0);await click('back');
+    assert.equal(await p.locator('#ex-table tbody tr').count(),2);
+    await click('reset');assert.equal(await p.locator('#ex-table tbody tr').count(),3);
+    await p.setViewportSize({width:390,height:844});
+    await open('user');await pop.locator('.xlf-search').fill('จันทร์');await apply();
+    assert.equal(await p.locator('#ex-table tbody tr').count(),1);
+    assert.equal(await p.evaluate(()=>apiCalls.length),0);
+    await click('tab:3');await open('vendorName');
+    assert.ok((await pop.locator('.xlf-item').allTextContents()).includes('ร้าน A & B'));
+    await p.keyboard.press('Escape');
+    await p.evaluate(()=>{dashOpenDoc('sales');apiCalls=[]});
+    await open('user','#dashDrawerRoot');
+    await p.keyboard.press('Escape');
+    assert.equal(await p.locator('#dashDocsGrid tr').count(),3);
+    await open('user','#dashDrawerRoot');
+    await pop.locator('.xlf-search').fill('จันทร์');await apply();
+    assert.equal(await p.locator('#dashDocsGrid tr').count(),1);
+    await open('user','#dashDrawerRoot');await pop.locator('.xlf-btn-clear').click();
+    assert.equal(await p.locator('#dashDocsGrid tr').count(),3);
     assert.equal(await p.evaluate(()=>apiCalls.length),0);
     assert.deepEqual(p.errors,[]);await p.close();
   });
@@ -438,16 +506,16 @@ async function main(){
     const click=key=>p.locator('#syy-exec [data-do="'+key+'"]').first().click({timeout:4000});
     const facts=()=>p.locator('#ex-sales-values b').allTextContents();
     await click('tab:1');
-    assert.match(await p.locator('#ex-sales-count').innerText(),/3 บิลสุทธิ · เฉลี่ย ฿4.23/);
+    assert.match(await p.locator('#ex-sales-count').innerText(),/3 บิลสุทธิ · เฉลี่ย ฿\u00a04.23/);
     await click('filters');
     await p.locator('#ex-range [data-range="low"]').fill('3');
     await p.locator('#ex-range [data-range="high"]').fill('4');
-    assert.deepEqual(await facts(),['฿3.60','฿1','฿2.60','72.2%']);
+    assert.deepEqual(await facts(),['฿\u00a03.60','฿\u00a01','฿\u00a02.60','72.2%']);
     await p.locator('#ex-range [data-range="high"]').fill('1');
     assert.deepEqual(await facts(),['—','—','—','—']);
     await click('remove:range');
     await p.locator('#ex-sort').selectOption('value:1');
-    assert.equal((await facts())[0],'฿12.69');
+    assert.equal((await facts())[0],'฿\u00a012.69');
     await click('reset');
     assert.equal(await p.locator('#ex-facets').isVisible(),false);
     assert.equal(await p.evaluate(()=>apiCalls.length),0);assert.deepEqual(p.errors,[]);await p.close();
@@ -2419,6 +2487,16 @@ async function main(){
     assert.equal(await exports.locator('input[value="filtered"]').isChecked(),true);
     assert.match(await exports.innerText(),/ทั้งหมดตามตัวกรอง · 10000 รายการ/);
     await p.keyboard.press('Escape');
+    const codeFilter=p.locator('#dashHealthHead [data-xlf-col="code"]');
+    await codeFilter.click({timeout:4000});
+    await p.locator('.xlf-report .xlf-search').fill('P0999');
+    await p.locator('.xlf-report .xlf-btn-ok').click();
+    assert.equal(await p.evaluate(()=>DASH._sortedRows.length),10);
+    await p.locator('#btnDashExport').click();
+    assert.match(await exports.innerText(),/ทั้งหมดตามตัวกรอง · 10 รายการ/);
+    await p.keyboard.press('Escape');
+    await p.evaluate(()=>dashClearFilters());
+    assert.equal(await p.evaluate(()=>DASH._sortedRows.length),10000);
     await p.locator('#dashSearch').fill('P09999');await p.waitForFunction(()=>DASH._sortedRows.length===1);assert.equal(await p.locator('#dashHealthBody tr').count(),1);assert.match(await p.locator('#dashHealthBody').innerText(),/P09999/);assert.equal(await p.locator('#dashHealthPrev,#dashHealthNext').count(),0);assert.equal(await p.evaluate(()=>apiCalls.length),0);assert.deepEqual(p.errors,[]);await p.close();
   });
   await check('Sales aliases are clickable by staff, fetch complete recorded details by internal identity and reuse validated cache',async()=>{
